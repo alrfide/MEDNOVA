@@ -28,6 +28,9 @@ No dependency install/build has succeeded in this environment yet. A TypeScript 
 ## Latest update (2026-11-27)
 
 - Dependencies are installed; `npm run build` succeeds for both web and API.
-- Regression suite: 320 tests, 308 passed, 0 failed, 12 skipped; integration suite 15/15 passed.
-- PostgreSQL migrations through `025_tenant_rls` are applied locally.
+- Regression suite: 321 tests, 309 passed, 0 failed, 12 skipped; integration suite 16/16 passed (includes the runtime PIM suite).
+- PostgreSQL migrations through `026_product_enrichment` are applied locally.
 - Storefront/public SSR/admin payment and review controls are implemented; see `docs/AMAZON_SCALE_PLAN_2026-11-27.md` for the verified scope and production caveats.
+- Local curated medical PIM is wired end-to-end: knowledge CRUD, name-triggered suggestions, editable custom attributes, enrichment audit log, and custom specs on public detail/compare. Suggestions never create or alter safety-critical rules.
+- Browser E2E: knowledge create/edit/delete, smart suggest with coverage, attribute add/edit/delete, public detail/compare attribute display — zero console errors and no `/auth/me` from `/store`.
+- Local validation uses raised rate limits (`API_RATE_LIMIT=1000`, `AUTH_RATE_LIMIT=100`); defaults remain restrictive. No remote is configured; commits are local only.

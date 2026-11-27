@@ -273,7 +273,9 @@ export function registerStorefrontRoutes({ app, query }) {
         ORDER BY (o.channel_id IS NOT NULL) DESC LIMIT 1) o ON true
       WHERE d.product_id=$1 AND COALESCE(o.visible,true)=true
       ORDER BY COALESCE(o.sort_order,d.field_sort),d.field_code`, [req.params.id, channel?.id || null])).rows;
+    const customAttributes = (await query(`SELECT code,label,label_en,value,value_label,unit
+      FROM product_custom_attributes WHERE product_id=$1 AND active=true ORDER BY code`, [req.params.id])).rows;
     const [item] = await applyChannelPrices(channel, [row]);
-    res.json({ item: { ...item, display }, channel: publicChannel(channel) });
+    res.json({ item: { ...item, display, customAttributes }, channel: publicChannel(channel) });
   }));
 }

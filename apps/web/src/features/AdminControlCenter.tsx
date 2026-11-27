@@ -45,12 +45,14 @@ const moduleGroups: { group: string; items: { key: string; label: string; icon: 
   { group: 'البيانات والعرض', items: [
     { key: 'display', label: 'إعدادات العرض', icon: <SlidersHorizontal size={15} /> },
     { key: 'facets', label: 'فلاتر البحث', icon: <ListFilter size={15} /> },
+    { key: 'knowledge', label: 'قاعدة المعرفة الطبية', icon: <Package size={15} /> },
   ] },
   { group: 'النظام', items: [
     { key: 'settings', label: 'الإعدادات العامة', icon: <Settings2 size={15} /> },
     { key: 'permissions', label: 'الصلاحيات', icon: <ShieldCheck size={15} /> },
     { key: 'jobs', label: 'المهام والعمليات', icon: <Activity size={15} /> },
     { key: 'webhooks', label: 'الربوط الخارجية', icon: <Webhook size={15} /> },
+    { key: 'enrichment', label: 'سجل الإثراء التلقائي', icon: <Activity size={15} /> },
     { key: 'reviews', label: 'مراجعات العملاء', icon: <Star size={15} /> },
     { key: 'payment-providers', label: 'مزودو الدفع', icon: <CreditCard size={15} /> },
     { key: 'payments', label: 'سجل المدفوعات', icon: <CreditCard size={15} /> },
@@ -539,6 +541,51 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
       load: async () => (await apiRequest('/api/admin/facets')).items,
       save: (form, id) => id ? apiRequest(`/api/admin/facets/${id}`, { method: 'PATCH', body: form }) : apiRequest('/api/admin/facets', { method: 'POST', body: form }),
       remove: (row) => apiRequest(`/api/admin/facets/${row.id}`, { method: 'DELETE' }),
+    },
+    knowledge: {
+      key: 'knowledge', title: 'قاعدة المعرفة الطبية', note: 'مدخلات محلية منسّقة تُقترح تلقائياً عند كتابة اسم الصنف؛ كل مقترح قابل للإضافة والتعديل والحذف، ولا يتجاوز قواعد الأمان.',
+      columns: ['code', 'canonicalName', 'profileCode', 'confidence', 'active'],
+      fields: [
+        { key: 'code', label: 'الكود *' }, { key: 'canonicalName', label: 'الاسم المعياري *' },
+        { key: 'canonicalNameEn', label: 'الاسم بالإنجليزية' },
+        { key: 'aliases', label: 'الأسماء والمرادفات (JSON مصفوفة)', type: 'json', def: '[]' },
+        { key: 'profileCode', label: 'بروفايل الصنف', type: 'select', options: profileCodeOptions },
+        { key: 'productType', label: 'نوع المنتج', type: 'select', options: [
+          ['medicine', 'دواء'], ['consumable', 'مستهلك طبي'], ['device', 'جهاز طبي'],
+          ['asset', 'أصل ثابت'], ['accessory', 'ملحق'], ['measure', 'أداة قياس'], ['service', 'خدمة'],
+        ] },
+        { key: 'baseFields', label: 'قواعد الأمان والوصف (JSON)', type: 'json', def: '{}' },
+        { key: 'profileValues', label: 'قيم خصائص البروفايل (JSON)', type: 'json', def: '{}' },
+        { key: 'attributes', label: 'خصائص إضافية (JSON مصفوفة)', type: 'json', def: '[]' },
+        { key: 'confidence', label: 'درجة الثقة', type: 'number', def: 0.9 },
+        { key: 'source', label: 'المصدر', def: 'local_curated' },
+        { key: 'active', label: 'مفعّلة', type: 'checkbox', def: true },
+      ],
+      // Empty optional selects arrive as '' from the form; the API enum/nullable
+      // fields require null instead (an empty productType fails validation).
+      bodyMap: (form) => ({
+        ...form,
+        canonicalNameEn: form.canonicalNameEn || null,
+        profileCode: form.profileCode || null,
+        productType: form.productType || null,
+      }),
+      load: async () => (await apiRequest('/api/admin/product-knowledge?active=false')).items,
+      save: (form, id) => id ? apiRequest(`/api/admin/product-knowledge/${id}`, { method: 'PATCH', body: form }) : apiRequest('/api/admin/product-knowledge', { method: 'POST', body: form }),
+      remove: (row) => apiRequest(`/api/admin/product-knowledge/${row.id}`, { method: 'DELETE' }),
+    },
+    enrichment: {
+      key: 'enrichment', title: 'سجل الإثراء التلقائي', note: 'كل اقتراح تم اعتماده أو تجاهله موثّق باسم الصنف والبروفايل والمستخدم والوقت.',
+      columns: ['inputName', 'matchedCode', 'status', 'createdAt'],
+      fields: [],
+      readOnly: true, editable: false,
+      load: async () => (await apiRequest('/api/admin/product-enrichment/runs')).items,
+      save: async () => undefined,
+      extra: (row, reload) => row.status === 'suggested'
+        ? <>
+            <button title="اعتماد" onClick={() => void apiRequest(`/api/admin/product-enrichment/runs/${row.id}/resolve`, { method: 'POST', body: { status: 'accepted' } }).then(reload).catch((e: any) => notify('تعذر الاعتماد: ' + e.message))}><Check size={13} /></button>
+            <button title="تجاهل" onClick={() => void apiRequest(`/api/admin/product-enrichment/runs/${row.id}/resolve`, { method: 'POST', body: { status: 'dismissed' } }).then(reload).catch((e: any) => notify('تعذر التجاهل: ' + e.message))}><X size={13} /></button>
+          </>
+        : null,
     },
     jobs: {
       key: 'jobs', title: 'المهام والعمليات', note: 'سجل العمليات الخلفية (استيراد، فهرسة، معالجة صور) وحالتها.',

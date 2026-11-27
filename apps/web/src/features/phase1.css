@@ -109,4 +109,18 @@
 .phase1-display-head{display:flex;justify-content:space-between;padding:9px 12px;background:#e6f4f8;color:#0b3557;font-size:12px}
 .phase1-display-section{padding:8px 10px;border-top:1px solid #eef3f7}
 .phase1-display-section h5{margin:0 0 7px;font-size:12px;color:#527080}
-@media (max-width:1000px){.phase1-split{grid-template-columns:1fr}.phase1-list{max-height:300px}.phase1-add-grid{grid-template-columns:1fr}.phase1-dir-manager{grid-template-columns:1fr}.phase1-dir-tree{max-height:260px}}
+/* Curated knowledge suggestions and editable product attributes */
+.phase1-enrichment{margin:0 0 14px;padding:11px;border:1px solid #cfe3e0;border-radius:10px;background:#f7fcfb}
+.phase1-enrichment-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;color:#0b3557;margin-bottom:8px}
+.phase1-enrichment-head .muted{font-size:11px}
+.phase1-enrichment-summary{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11px;color:#405b6b;margin-bottom:8px}
+.phase1-enrichment-coverage{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.phase1-enrichment-coverage .coverage{border:1px solid #d5e3eb;border-radius:14px;padding:4px 9px;background:#fff;font-size:10px;color:#405b6b}
+.phase1-enrichment-coverage .coverage.suggested{border-color:#a5d6c6;background:#eaf8f2;color:#176347}
+.phase1-enrichment-coverage .coverage.missing_required{border-color:#e6b7a5;background:#fff2ec;color:#9c3b16}
+.phase1-enrichment-coverage .coverage.unknown{border-style:dashed}
+.phase1-enrichment-attrs{border-top:1px dashed #d5e3eb;padding-top:9px}
+.phase1-enrichment-attr{display:grid;grid-template-columns:repeat(4,minmax(110px,1fr)) auto auto;gap:6px;align-items:center;margin-bottom:6px}
+.phase1-enrichment-attr input{border:1px solid #cfdde6;border-radius:7px;padding:6px 8px;font-size:11px;min-width:0}
+.phase1-enrichment-attr .check{display:flex;align-items:center;gap:4px;font-size:10px;color:#405b6b;white-space:nowrap}
+@media (max-width:1000px){.phase1-split{grid-template-columns:1fr}.phase1-list{max-height:300px}.phase1-add-grid{grid-template-columns:1fr}.phase1-dir-manager{grid-template-columns:1fr}.phase1-dir-tree{max-height:260px}.phase1-enrichment-attr{grid-template-columns:repeat(2,minmax(110px,1fr))}}

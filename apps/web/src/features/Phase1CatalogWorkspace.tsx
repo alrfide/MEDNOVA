@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Download, FileSpreadsheet, Layers, MapPin, Package, Plus, RefreshCw, Save, Search } from 'lucide-react';
+import { AlertTriangle, Download, FileSpreadsheet, Layers, MapPin, Package, Pencil, Plus, RefreshCw, Save, Search, Trash2 } from 'lucide-react';
 import { apiRequest, getApiBase } from '../api/client.mjs';
 import './phase1.css';
 
@@ -64,6 +64,12 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
   const [profileCode, setProfileCode] = useState('');
   const [profileValues, setProfileValues] = useState<Record<string, any>>({});
   const [similarProductId, setSimilarProductId] = useState('');
+  const [enrichment, setEnrichment] = useState<any>(null);
+  const [enrichmentLoading, setEnrichmentLoading] = useState(false);
+  const [enrichmentCode, setEnrichmentCode] = useState('');
+  const [enrichmentAttributes, setEnrichmentAttributes] = useState<any[]>([]);
+  const [productAttributes, setProductAttributes] = useState<any[]>([]);
+  const [attributeDraft, setAttributeDraft] = useState<any>({ code: '', label: '', valueLabel: '', unit: '' });
   const [display, setDisplay] = useState<any>(null);
   const [showSmartPreview, setShowSmartPreview] = useState(false);
   const [catalog, setCatalog] = useState<any[]>([]);
@@ -113,6 +119,7 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
     try {
       const d: any = await apiRequest(`/api/db/products/${id}/detail`);
       setDetail(d);
+      setProductAttributes(d.customAttributes || []);
       const p = d.product;
       setProductForm({
         name: p.name || '', sku: p.sku || '', nameEn: p.name_en || '', shortName: p.short_name || '',
@@ -169,6 +176,7 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
   const chooseProfile = (code: string) => {
     const p = profiles.find((x) => x.code === code) || null;
     setProfileCode(code);
+    setEnrichmentCode(''); setEnrichmentAttributes([]);
     const defaults: Record<string, any> = {};
     for (const f of (p?.fields || [])) {
       if (f.default_value !== null && f.default_value !== undefined) defaults[f.code] = f.default_value;
@@ -194,6 +202,97 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
       setSimilarProductId(id);
       notify('تم ملء الحقول من الصنف المشابه — يمكنك تعديل القيم يدوياً');
     } catch (e: any) { notify('تعذر الملء من صنف مشابه: ' + e.message); }
+    finally { setBusy(false); }
+  };
+
+  const applySuggestion = (suggestion: any) => {
+    if (!suggestion?.code || suggestion.code === enrichmentCode) return;
+    const profile = profiles.find((p) => p.code === suggestion.profileCode) || null;
+    if (profile) {
+      const defaults: Record<string, any> = {};
+      for (const field of profile.fields || []) {
+        if (field.default_value !== undefined && field.default_value !== null) defaults[field.code] = field.default_value;
+      }
+      setProfileCode(profile.code);
+      setProfileValues({ ...defaults, ...(suggestion.profileValues || {}) });
+      if (profile.product_type) setNew('productType', profile.product_type);
+      const unitField = (profile.fields || []).find((f: any) => f.source === 'unit' && suggestion.profileValues?.[f.code]);
+      const unit = unitField && dirs.units?.find((u: any) =>
+        u.code === suggestion.profileValues[unitField.code] || u.id === suggestion.profileValues[unitField.code] || u.name === suggestion.profileValues[unitField.code]);
+      if (unit) setNew('baseUnitId', unit.id);
+    }
+    const base = suggestion.baseFields || {};
+    setNewProduct((prev: any) => ({
+      ...prev,
+      productType: suggestion.productType || profile?.product_type || prev.productType,
+      description: prev.description || base.description || '',
+      requiresBatch: base.requiresBatch === undefined ? prev.requiresBatch : !!base.requiresBatch,
+      requiresExpiry: base.requiresExpiry === undefined ? prev.requiresExpiry : !!base.requiresExpiry,
+      requiresSerial: base.requiresSerial === undefined ? prev.requiresSerial : !!base.requiresSerial,
+      requiresWarranty: base.requiresWarranty === undefined ? prev.requiresWarranty : !!base.requiresWarranty,
+    }));
+    setEnrichmentAttributes((suggestion.customAttributes || []).map((a: any) => ({
+      code: a.code, label: a.label, labelEn: a.labelEn || '', value: a.value,
+      valueLabel: a.valueLabel || '', unit: a.unit || '',
+      confidence: a.confidence ?? suggestion.adjustedConfidence ?? suggestion.confidence,
+      source: 'enrichment', active: true,
+    })));
+    setEnrichmentCode(suggestion.code);
+    notify(`اقترحت قاعدة المعرفة: ${suggestion.canonicalName} — راجع الحقول قبل الحفظ`);
+  };
+
+  useEffect(() => {
+    if (entryMode !== 'smart') { setEnrichment(null); return; }
+    const name = newProduct.name.trim();
+    if (name.length < 2) { setEnrichment(null); setEnrichmentLoading(false); return; }
+    let cancelled = false;
+    setEnrichmentLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const response: any = await apiRequest('/api/admin/product-knowledge/suggest', {
+          method: 'POST', body: { name, sku: newProduct.sku || undefined, barcode: newProduct.barcode || undefined },
+        });
+        if (cancelled) return;
+        setEnrichment(response.suggestion || null);
+        if (response.suggestion) applySuggestion(response.suggestion);
+      } catch { if (!cancelled) setEnrichment(null); }
+      finally { if (!cancelled) setEnrichmentLoading(false); }
+    }, 320);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [newProduct.name, entryMode, enrichmentCode]);
+
+  const parseAttributeValue = (text: string) => {
+    const value = String(text ?? '').trim();
+    if (!value) return null;
+    try { return JSON.parse(value); } catch { return value; }
+  };
+  const saveProductAttribute = async () => {
+    if (!selectedId) { notify('اختر صنفاً أولاً'); return; }
+    if (!attributeDraft.code?.trim() || !attributeDraft.label?.trim()) { notify('أدخل رمز الخاصية واسمها'); return; }
+    setBusy(true);
+    try {
+      const body = {
+        code: attributeDraft.code.trim(), label: attributeDraft.label.trim(),
+        labelEn: attributeDraft.labelEn || null, unit: attributeDraft.unit || null,
+        valueLabel: attributeDraft.valueLabel || null, value: parseAttributeValue(attributeDraft.value),
+        source: attributeDraft.source || 'manual',
+      };
+      if (attributeDraft.id) await apiRequest(`/api/admin/product-custom-attributes/${attributeDraft.id}`, { method: 'PATCH', body });
+      else await apiRequest(`/api/admin/products/${selectedId}/custom-attributes`, { method: 'POST', body });
+      setAttributeDraft({ code: '', label: '', labelEn: '', value: '', valueLabel: '', unit: '' });
+      await loadDetail(selectedId);
+      notify('تم حفظ الخاصية');
+    } catch (e: any) { notify('تعذر حفظ الخاصية: ' + e.message); }
+    finally { setBusy(false); }
+  };
+  const deleteProductAttribute = async (row: any) => {
+    if (!window.confirm(`حذف خاصية ${row.label}؟`)) return;
+    setBusy(true);
+    try {
+      await apiRequest(`/api/admin/product-custom-attributes/${row.id}`, { method: 'DELETE' });
+      await loadDetail(selectedId);
+      notify('تم حذف الخاصية');
+    } catch (e: any) { notify('تعذر حذف الخاصية: ' + e.message); }
     finally { setBusy(false); }
   };
 
@@ -460,6 +559,7 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
   const afterProductCreated = async (id: string, sku: string) => {
     setNewProduct(blankNewProduct);
     setProfileValues({}); setShowSmartPreview(false);
+    setEnrichment(null); setEnrichmentCode(''); setEnrichmentAttributes([]);
     await loadCatalog();
     await loadDetail(id);
     try {
@@ -484,7 +584,11 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
     setBusy(true);
     try {
       const r: any = await apiRequest('/api/db/products/smart', {
-        method: 'POST', body: { ...buildNewProductBody(), profileCode, values: profileValues },
+        method: 'POST', body: {
+          ...buildNewProductBody(), profileCode, values: profileValues,
+          enrichmentCode: enrichmentCode || undefined,
+          customAttributes: enrichmentAttributes.filter((a: any) => a.code && a.label && a.active !== false),
+        },
       });
       await afterProductCreated(r.product.id, r.product.sku);
     } catch (e: any) {
@@ -635,6 +739,37 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
           <label>صنف مشابه<select value={similarProductId} onChange={(e) => setSimilarProductId(e.target.value)}><option value="">اختر صنفاً</option>{catalog.slice(0, 300).map((p) => <option key={p.product_id} value={p.product_id}>{p.product_name} · {p.product_sku}</option>)}</select></label>
           <button className="ghost" disabled={busy || !profileCode} onClick={() => void fillFromSimilar()}>ملء تلقائي من الصنف</button>
         </div>
+        {entryMode === 'smart' && <div className="phase1-enrichment">
+          <div className="phase1-enrichment-head"><b>التعبئة التلقائية من قاعدة المعرفة المحلية</b><span className="muted">تظهر الخصائص بمجرد كتابة الاسم — الموجود وغير المعروف على حد سواء</span></div>
+          {enrichmentLoading && <p className="muted">جارٍ البحث في قاعدة المعرفة…</p>}
+          {!enrichmentLoading && !enrichment && newProduct.name.trim().length >= 2 && <p className="muted">لا يوجد مدخل مطابق بعد؛ أضف خصائصك يدوياً أو أضف المدخل من مركز التحكم ← قاعدة المعرفة الطبية.</p>}
+          {!enrichmentLoading && enrichment && <>
+            <div className="phase1-enrichment-summary">
+              <span className="badge">{enrichment.canonicalName}</span>
+              <span>الثقة: {Math.round((enrichment.adjustedConfidence ?? enrichment.confidence) * 100)}%</span>
+              <span>البروفايل: {profiles.find((p) => p.code === enrichment.profileCode)?.name || enrichment.profileCode || '—'}</span>
+              <span className="muted">المصدر: {enrichment.source}</span>
+            </div>
+            <div className="phase1-enrichment-coverage">
+              {(enrichment.coverage || []).map((field: any) => <span key={field.code} className={`coverage ${field.status}`} title={field.reason}>
+                {field.label || field.code}: {field.status === 'suggested' ? 'مقترح' : field.status === 'default' ? 'افتراضي' : field.status === 'missing_required' ? 'مطلوب — أكمله' : 'غير معروف'}
+              </span>)}
+            </div>
+            <div className="phase1-enrichment-attrs">
+              <div className="phase1-enrichment-head"><b>خصائص إضافية قابلة للتعديل والحذف</b>
+                <button className="ghost" onClick={() => setEnrichmentAttributes((list: any[]) => [...list, { code: '', label: '', labelEn: '', value: '', valueLabel: '', unit: '', source: 'manual', active: true }])}><Plus size={13}/> إضافة خاصية</button>
+              </div>
+              {enrichmentAttributes.length ? enrichmentAttributes.map((attr: any, index: number) => <div className="phase1-enrichment-attr" key={`${attr.code || 'new'}-${index}`}>
+                <input value={attr.code} placeholder="الكود" onChange={(e) => setEnrichmentAttributes((list: any[]) => list.map((a, i) => i === index ? { ...a, code: e.target.value.toUpperCase() } : a))}/>
+                <input value={attr.label} placeholder="الاسم الظاهر" onChange={(e) => setEnrichmentAttributes((list: any[]) => list.map((a, i) => i === index ? { ...a, label: e.target.value } : a))}/>
+                <input value={attr.valueLabel ?? String(attr.value ?? '')} placeholder="القيمة" onChange={(e) => setEnrichmentAttributes((list: any[]) => list.map((a, i) => i === index ? { ...a, value: e.target.value, valueLabel: e.target.value } : a))}/>
+                <input value={attr.unit || ''} placeholder="الوحدة" onChange={(e) => setEnrichmentAttributes((list: any[]) => list.map((a, i) => i === index ? { ...a, unit: e.target.value } : a))}/>
+                <label className="check"><input type="checkbox" checked={attr.active !== false} onChange={(e) => setEnrichmentAttributes((list: any[]) => list.map((a, i) => i === index ? { ...a, active: e.target.checked } : a))}/> تفعيل</label>
+                <button className="ghost" title="حذف الخاصية" onClick={() => setEnrichmentAttributes((list: any[]) => list.filter((_, i) => i !== index))}><Trash2 size={13}/></button>
+              </div>) : <p className="muted">لا توجد خصائص إضافية مقترحة لهذا المدخل — أضف ما تحتاجه.</p>}
+            </div>
+          </>}
+        </div>}
         {selectedProfile ? <div className="phase1-smart-sections">
           {[...new Set(smartFields.map((f: any) => f.display_section))].map((section: any) => <div key={section} className="phase1-smart-section">
             <h5>{section}</h5>
@@ -794,6 +929,28 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
             <h4>الباركودات والمرفقات</h4>
             <p className="muted">{detail.barcodes.map((b: any) => b.barcode).join(' · ') || 'لا يوجد باركود'}</p>
             <p className="muted">المرفقات: {detail.attachments.length}</p>
+
+            <h4>خصائص المنتج الإضافية ({productAttributes.length})</h4>
+            <div className="table-wrap"><table><thead><tr><th>الخاصية</th><th>القيمة</th><th>المصدر</th><th>الوحدة</th><th></th></tr></thead><tbody>
+              {productAttributes.length ? productAttributes.map((a: any) => <tr key={a.id}>
+                <td>{a.label}{a.labelEn ? ` / ${a.labelEn}` : ''}</td>
+                <td>{(a.valueLabel ?? (typeof a.value === 'object' ? JSON.stringify(a.value) : String(a.value ?? ''))) || '—'}</td>
+                <td>{a.source === 'enrichment' ? 'قاعدة المعرفة' : 'يدوي'}{a.confidence ? ` · ${Math.round(Number(a.confidence) * 100)}%` : ''}</td>
+                <td>{a.unit || '—'}</td>
+                <td><button className="ghost" title="تعديل" onClick={() => setAttributeDraft({ id: a.id, code: a.code, label: a.label, labelEn: a.labelEn || '', value: typeof a.value === 'object' ? JSON.stringify(a.value) : String(a.value ?? ''), valueLabel: a.valueLabel || '', unit: a.unit || '', source: a.source })}><Pencil size={13}/></button>
+                  <button className="ghost" title="حذف" onClick={() => void deleteProductAttribute(a)}><Trash2 size={13}/></button></td>
+              </tr>) : <tr><td colSpan={5}>لا توجد خصائص إضافية — أضف أي خاصية طبية أدناه.</td></tr>}
+            </tbody></table></div>
+            <div className="inventory-form compact">
+              <label>رمز الخاصية<input value={attributeDraft.code || ''} onChange={(e) => setAttributeDraft({ ...attributeDraft, code: e.target.value.toUpperCase() })} placeholder="STERILITY"/></label>
+              <label>الاسم<input value={attributeDraft.label || ''} onChange={(e) => setAttributeDraft({ ...attributeDraft, label: e.target.value })} placeholder="التعقيم"/></label>
+              <label>الاسم بالإنجليزية<input value={attributeDraft.labelEn || ''} onChange={(e) => setAttributeDraft({ ...attributeDraft, labelEn: e.target.value })}/></label>
+              <label>القيمة (نص أو JSON)<input value={attributeDraft.value || ''} onChange={(e) => setAttributeDraft({ ...attributeDraft, value: e.target.value })} placeholder="معقم"/></label>
+              <label>القيمة المعروضة<input value={attributeDraft.valueLabel || ''} onChange={(e) => setAttributeDraft({ ...attributeDraft, valueLabel: e.target.value })}/></label>
+              <label>الوحدة<input value={attributeDraft.unit || ''} onChange={(e) => setAttributeDraft({ ...attributeDraft, unit: e.target.value })}/></label>
+              <button className="primary" disabled={busy} onClick={() => void saveProductAttribute()}><Save size={14}/> {attributeDraft.id ? 'تعديل الخاصية' : 'إضافة خاصية'}</button>
+              {attributeDraft.id && <button className="ghost" onClick={() => setAttributeDraft({ code: '', label: '', labelEn: '', value: '', valueLabel: '', unit: '' })}>إلغاء التعديل</button>}
+            </div>
           </>}
         </div>
       </div>

@@ -22,6 +22,7 @@ import { registerAdminControlPlaneRoutes } from './adminControlPlaneRoutes.mjs';
 import { registerStorefrontRoutes } from './storefrontRoutes.mjs';
 import { registerCommerceRoutes } from './commerceRoutes.mjs';
 import { registerSeoRoutes } from './seoRoutes.mjs';
+import { registerProductEnrichmentRoutes } from './productEnrichmentRoutes.mjs';
 import { observeRequest, metricsData, metricsText } from './observability.mjs';
 import { startWebhookWorker, processWebhookJobs } from './services/webhookWorker.mjs';
 const app=express();
@@ -344,6 +345,7 @@ registerAdminControlPlaneRoutes({app,auth,allow,query,withTransaction});
 registerStorefrontRoutes({app,query});
 registerCommerceRoutes({app,query,withTransaction,auth,allow});
 registerSeoRoutes({app,query});
+registerProductEnrichmentRoutes({app,auth,allow,query,withTransaction});
 const port=Number(process.env.PORT||4100);
 async function start(){
  if(production&&(!JWT_SECRET||JWT_SECRET.length<32||JWT_SECRET.startsWith('CHANGE_ME'))){console.error('Production startup blocked: JWT_SECRET must be at least 32 characters.');process.exit(1);}

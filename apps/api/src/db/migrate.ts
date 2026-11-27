@@ -29,7 +29,8 @@ const migrations=[
   {version:'022_idempotency_keys',file:path.resolve(here,'../../migrations/022_idempotency_keys.sql')},
   {version:'023_product_reviews',file:path.resolve(here,'../../migrations/023_product_reviews.sql')},
   {version:'024_payment_providers',file:path.resolve(here,'../../migrations/024_payment_providers.sql')},
-  {version:'025_tenant_rls',file:path.resolve(here,'../../migrations/025_tenant_rls.sql')}
+  {version:'025_tenant_rls',file:path.resolve(here,'../../migrations/025_tenant_rls.sql')},
+  {version:'026_product_enrichment',file:path.resolve(here,'../../migrations/026_product_enrichment.sql')}
 ];
 export async function migrate(){
  if(!pool) throw new Error('DATABASE_NOT_CONFIGURED');

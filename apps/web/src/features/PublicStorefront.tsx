@@ -793,6 +793,17 @@ export default function PublicStorefront() {
       const section = textOf(row.display_section, locale) || (locale === 'en' ? 'Details' : 'تفاصيل');
       (groups[section] ||= []).push(row);
     }
+    const extraSection = locale === 'en' ? 'Additional details' : 'خصائص إضافية';
+    for (const attr of detail?.customAttributes || []) {
+      (groups[extraSection] ||= []).push({
+        field_code: attr.code,
+        label: locale === 'en' ? (attr.label_en || attr.label) : attr.label,
+        value: attr.value,
+        value_label: attr.value_label ?? (typeof attr.value === 'object' ? JSON.stringify(attr.value) : String(attr.value ?? '')),
+        display_section: extraSection,
+        field_sort: 900,
+      });
+    }
     return groups;
   }, [detail, locale]);
 
@@ -816,6 +827,21 @@ export default function PublicStorefront() {
         const row = (Array.isArray(item.display) ? item.display : [])
           .find((entry: AnyRecord) => String(entry.field_code || '') === code) as AnyRecord | undefined;
         return textOf(row?.value_label ?? row?.value, locale) || '—';
+      }),
+    });
+  }
+  const customCodes = [...new Set(compareDetails.flatMap((item) =>
+    (Array.isArray(item.customAttributes) ? item.customAttributes : []).map((attr: AnyRecord) => String(attr.code || ''))))]
+    .filter(Boolean).slice(0, 12);
+  for (const code of customCodes) {
+    const sourceAttr = compareDetails.flatMap((item) => Array.isArray(item.customAttributes) ? item.customAttributes : [])
+      .find((attr: AnyRecord) => String(attr.code || '') === code) as AnyRecord | undefined;
+    compareRows.push({
+      label: locale === 'en' ? (sourceAttr?.label_en || sourceAttr?.label || code) : (sourceAttr?.label || code),
+      values: compareDetails.map((item) => {
+        const attr = (Array.isArray(item.customAttributes) ? item.customAttributes : [])
+          .find((entry: AnyRecord) => String(entry.code || '') === code) as AnyRecord | undefined;
+        return textOf(attr?.value_label ?? attr?.value, locale) || '—';
       }),
     });
   }

@@ -438,6 +438,68 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.equal(received[0].headers['x-mednova-signature'], `sha256=${expected}`);
     });
 
+    await t.test('curated knowledge suggests editable attributes and smart create records them', async () => {
+      const code = `TEST_KNOWLEDGE_${suffix}`;
+      const entry = await call('/api/admin/product-knowledge', {
+        method: 'POST', session: admin,
+        body: {
+          code, canonicalName: `قفاز نيتريل ${suffix}`, canonicalNameEn: 'Test nitrile gloves',
+          aliases: ['قفاز نيتريل', `nitrile ${suffix.toLowerCase()}`], profileCode: 'PPE', productType: 'consumable',
+          baseFields: { requiresBatch: true, requiresExpiry: true, description: 'قفاز اختبار' },
+          profileValues: { TYPE: 'نيتريل' },
+          attributes: [{ code: 'TEST_PROP', label: 'خاصية اختبار', labelEn: 'Test property', value: 'ok', valueLabel: 'موافق' }],
+          confidence: 0.95,
+        },
+      });
+      assert.equal(entry.status, 201, JSON.stringify(entry.data));
+      cleanup(() => db.query('DELETE FROM product_knowledge_entries WHERE id=$1', [entry.data.item.id]));
+      const knowledgePatch = await call(`/api/admin/product-knowledge/${entry.data.item.id}`, {
+        method: 'PATCH', session: admin, body: { confidence: 0.96 },
+      });
+      assert.equal(knowledgePatch.status, 200, JSON.stringify(knowledgePatch.data));
+      assert.equal(knowledgePatch.data.item.confidence, 0.96);
+
+      const suggested = await call('/api/admin/product-knowledge/suggest', {
+        method: 'POST', session: admin, body: { name: `قفاز نيتريل ${suffix}` },
+      });
+      assert.equal(suggested.status, 200, JSON.stringify(suggested.data));
+      assert.equal(suggested.data.suggestion?.code, code);
+      assert.ok(suggested.data.suggestion.coverage.some((f) => f.status === 'suggested'));
+      assert.ok(suggested.data.suggestion.customAttributes.some((a) => a.code === 'TEST_PROP' && a.value === 'ok'));
+
+      const unit = (await db.query('SELECT id FROM units WHERE active=true ORDER BY code LIMIT 1')).rows[0];
+      assert.ok(unit, 'no active unit available for product creation');
+      const created = await call('/api/db/products/smart', {
+        method: 'POST', session: admin,
+        body: {
+          sku: `ENR-${suffix}`, name: `قفاز نيتريل ${suffix}`, baseUnitId: unit.id, profileCode: 'PPE',
+          values: { TYPE: 'نيتريل' }, enrichmentCode: code,
+          customAttributes: [{ code: 'TEST_PROP', label: 'خاصية اختبار', value: 'ok', valueLabel: 'موافق', source: 'enrichment' }],
+        },
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.data));
+      const productId = created.data.product.id;
+      cleanup(() => db.query('DELETE FROM products WHERE id=$1', [productId]));
+
+      const detail = await call(`/api/db/products/${productId}/detail`, { session: admin });
+      assert.equal(detail.status, 200);
+      const attribute = detail.data.customAttributes.find((a) => a.code === 'TEST_PROP');
+      assert.ok(attribute, 'enrichment attribute was not stored on the product');
+      assert.equal(attribute.value, 'ok', 'attribute value did not round-trip');
+      const updated = await call(`/api/admin/product-custom-attributes/${attribute.id}`, {
+        method: 'PATCH', session: admin, body: { label: 'خاصية معدّلة', valueLabel: ' modified ' },
+      });
+      assert.equal(updated.status, 200, JSON.stringify(updated.data));
+      assert.equal(updated.data.item.label, 'خاصية معدّلة');
+      assert.equal(updated.data.item.value, 'ok');
+      const removed = await call(`/api/admin/product-custom-attributes/${attribute.id}`, { method: 'DELETE', session: admin });
+      assert.equal(removed.status, 200, JSON.stringify(removed.data));
+
+      const runs = await call('/api/admin/product-enrichment/runs?limit=20', { session: admin });
+      assert.equal(runs.status, 200);
+      assert.ok(runs.data.items.some((run) => run.productId === productId && run.status === 'accepted'));
+    });
+
     await t.test('invalid preview tokens are rate limited per caller', async () => {
       const headers = { 'X-Test-Client': `limit-${suffix.toLowerCase()}` };
       let last;

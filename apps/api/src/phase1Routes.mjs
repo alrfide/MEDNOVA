@@ -586,9 +586,21 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
     } catch { return fail(res, 500, 'PROFILE_RULE_DELETE_FAILED'); }
   });
 
+  const enrichmentAttributeSchema = z.object({
+    code: z.string().trim().min(1).max(80),
+    label: z.string().trim().min(1).max(160),
+    labelEn: z.string().trim().max(160).nullable().optional(),
+    value: z.any().optional(), valueLabel: z.string().trim().max(200).nullable().optional(),
+    unit: z.string().trim().max(60).nullable().optional(),
+    source: z.enum(['manual', 'enrichment']).default('enrichment'),
+    confidence: z.number().min(0).max(1).nullable().optional(),
+    active: z.boolean().default(true),
+  });
   const smartProductSchema = fullProductSchema.extend({
     profileCode: z.string().trim().min(1).max(40),
     values: z.record(z.any()).optional(),
+    enrichmentCode: z.string().trim().max(60).optional(),
+    customAttributes: z.array(enrichmentAttributeSchema).max(40).optional(),
   });
 
   const resolveSmartValue = async (c, field, raw) => {
@@ -674,6 +686,28 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
             VALUES($1,$2,$3,$4,$5) ON CONFLICT(product_id,field_code) DO UPDATE SET
               value=EXCLUDED.value,value_label=EXCLUDED.value_label,updated_at=now()`,
             [product.id, profile.id, code, JSON.stringify(value), profileLabels[code] || null]);
+        }
+        for (const attr of d.customAttributes || []) {
+          await c.query(`INSERT INTO product_custom_attributes
+            (product_id,code,label,label_en,value,value_label,unit,source,confidence,active,created_by,updated_by)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+            ON CONFLICT(product_id,code) DO UPDATE SET label=EXCLUDED.label,label_en=EXCLUDED.label_en,
+              value=EXCLUDED.value,value_label=EXCLUDED.value_label,unit=EXCLUDED.unit,
+              source=EXCLUDED.source,confidence=EXCLUDED.confidence,active=EXCLUDED.active,
+              updated_by=EXCLUDED.updated_by,updated_at=now()`,
+          [product.id, attr.code, attr.label, attr.labelEn || null, JSON.stringify(attr.value ?? null),
+            attr.valueLabel || null, attr.unit || null, attr.source || 'enrichment',
+            (attr.confidence ?? Number(profile.confidence ?? 0.9)) || 0.9, attr.active !== false, req.user.sub]);
+        }
+        if (d.enrichmentCode) {
+          const entry = (await c.query('SELECT * FROM product_knowledge_entries WHERE code=$1 AND active=true', [d.enrichmentCode.toUpperCase()])).rows[0];
+          if (entry) {
+            await c.query(`INSERT INTO product_enrichment_runs
+              (product_id,input_name,profile_code,matched_code,suggestions,status,created_by,resolved_by,created_at,resolved_at)
+              VALUES($1,$2,$3,$4,$5,'accepted',$6,$6,now(),now())`,
+            [product.id, d.name, profile.code, entry.code,
+              JSON.stringify({ profileValues, customAttributes: d.customAttributes || [] }), req.user.sub]);
+          }
         }
         return { product, profile: { id: profile.id, code: profile.code, name: profile.name }, values: profileValues };
       });
@@ -768,7 +802,7 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
     try {
       const product = (await query('SELECT p.*, c.name AS category, c.code AS category_code FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.id=$1', [req.params.id])).rows[0];
       if (!product) return fail(res, 404, 'PRODUCT_NOT_FOUND');
-      const [variants, units, barcodes, relations, attachments, batches] = await Promise.all([
+      const [variants, units, barcodes, relations, attachments, batches, customAttributes] = await Promise.all([
         query(`SELECT v.*, COALESCE(json_agg(json_build_object('id',av.id,'attribute_code',a.code,'value',av.value,'label',av.label,'length',av.length,'width',av.width,'dimension_unit',av.dimension_unit)) FILTER (WHERE av.id IS NOT NULL),'[]') AS attributes
                FROM product_variants v LEFT JOIN variant_attribute_values vav ON vav.variant_id=v.id
                LEFT JOIN attribute_values av ON av.id=vav.attribute_value_id LEFT JOIN attributes a ON a.id=av.attribute_id
@@ -778,8 +812,9 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
         query(`SELECT pr.*, p.sku AS related_sku, p.name AS related_name FROM product_relations pr JOIN products p ON p.id=pr.related_id WHERE pr.product_id=$1 ORDER BY pr.relation_type`, [req.params.id]),
         query("SELECT * FROM attachments WHERE entity_type='product' AND entity_id=$1 ORDER BY created_at DESC", [req.params.id]),
         query('SELECT id,batch_no,expiry_date,status,quantity FROM (SELECT b.id,b.batch_no,b.expiry_date,b.status,COALESCE(SUM(sb.quantity),0) AS quantity FROM batches b LEFT JOIN stock_balances sb ON sb.batch_id=b.id WHERE b.product_id=$1 GROUP BY b.id) t ORDER BY expiry_date NULLS LAST', [req.params.id]),
+        query('SELECT * FROM product_custom_attributes WHERE product_id=$1 AND active=true ORDER BY code', [req.params.id]),
       ]);
-      res.json({ product, variants: variants.rows, units: units.rows, barcodes: barcodes.rows, relations: relations.rows, attachments: attachments.rows, batches: batches.rows });
+      res.json({ product, variants: variants.rows, units: units.rows, barcodes: barcodes.rows, relations: relations.rows, attachments: attachments.rows, batches: batches.rows, customAttributes: customAttributes.rows });
     } catch { return fail(res, 500, 'PRODUCT_DETAIL_FAILED'); }
   });
 
