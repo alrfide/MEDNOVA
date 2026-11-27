@@ -19,6 +19,8 @@ const blankNewProduct = {
   price: '', purchaseCost: '', minSalePrice: '', taxRate: '0', minStock: '0', reorderPoint: '0',
   requiresBatch: true, requiresExpiry: false, requiresSerial: false, requiresWarranty: false,
   description: '', registrationNo: '', regulator: '', mainImage: '', images: [] as string[],
+  registrationStatus: 'unverified', registrationExpiry: '', rxRequired: false, controlledSchedule: 'none',
+  deviceClass: '', udiDi: '', leafletRequired: false, warnings: '',
 };
 
 const blankProduct = {
@@ -26,6 +28,8 @@ const blankProduct = {
   description: '', item_type: 'stock', status: 'active', price: '0', min_sale_price: '', tax_rate: '0',
   min_stock: '0', reorder_point: '0', reorder_quantity: '0', storage_instructions: '',
   registration_no: '', regulator: '', manufacturer_part_no: '', internal_notes: '',
+  registration_status: 'unverified', registration_expiry: '', rx_required: false, controlled_schedule: 'none',
+  device_class: '', udi_di: '', leaflet_required: false, warnings: '', suspension_reason: '',
   requires_batch: true, requires_expiry: false, requires_manufacture_date: false,
   requires_serial: false, requires_warranty: false, requires_storage_conditions: false,
   can_sell: true, can_buy: true, requires_cold: false, requires_freezer: false,
@@ -129,6 +133,10 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
         min_stock: String(p.min_stock ?? 0), reorder_point: String(p.reorder_point ?? 0), reorder_quantity: String(p.reorder_quantity ?? 0),
         storage_instructions: p.storage_instructions || '', registration_no: p.registration_no || '', regulator: p.regulator || '',
         manufacturer_part_no: p.manufacturer_part_no || '', internal_notes: p.internal_notes || '',
+        registration_status: p.registration_status || 'unverified', registration_expiry: p.registration_expiry || '',
+        rx_required: !!p.rx_required, controlled_schedule: p.controlled_schedule || 'none',
+        device_class: p.device_class || '', udi_di: p.udi_di || '', leaflet_required: !!p.leaflet_required,
+        warnings: p.warnings || '', suspension_reason: p.suspension_reason || '',
         requires_batch: !!p.requires_batch, requires_expiry: !!p.requires_expiry, requires_manufacture_date: !!p.requires_manufacture_date,
         requires_serial: !!p.requires_serial, requires_warranty: !!p.requires_warranty, requires_storage_conditions: !!p.requires_storage_conditions,
         can_sell: !!p.can_sell, can_buy: !!p.can_buy, requires_cold: !!p.requires_cold, requires_freezer: !!p.requires_freezer,
@@ -548,6 +556,10 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
       requiresSerial: newProduct.requiresSerial, requiresWarranty: newProduct.requiresWarranty,
       description: newProduct.description || undefined, registrationNo: newProduct.registrationNo || undefined,
       regulator: newProduct.regulator || undefined,
+      registrationStatus: newProduct.registrationStatus, registrationExpiry: newProduct.registrationExpiry || null,
+      rxRequired: newProduct.rxRequired, controlledSchedule: newProduct.controlledSchedule,
+      deviceClass: newProduct.deviceClass || null, udiDi: newProduct.udiDi || null,
+      leafletRequired: newProduct.leafletRequired, warnings: newProduct.warnings || null,
       mainImage: newProduct.mainImage || null, images: newProduct.images,
   });
 
@@ -607,7 +619,9 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
       body.price = Number(productForm.price || 0);
       body.tax_rate = Number(productForm.tax_rate || 0);
       for (const k of ['min_stock', 'reorder_point', 'reorder_quantity']) body[k] = Number(productForm[k] || 0);
-      for (const k of ['min_sale_price', 'brand_id', 'country_id']) if (body[k] === '') body[k] = null;
+      for (const k of ['min_sale_price', 'brand_id', 'country_id', 'registration_expiry', 'device_class', 'udi_di']) {
+        if (body[k] === '' || body[k] === undefined) body[k] = null;
+      }
       delete body.sku;
       await apiRequest(`/api/db/products/${selectedId}/extended`, { method: 'PATCH', body });
       await loadDetail(selectedId); await loadCatalog(); notify('تم حفظ بيانات الصنف');
@@ -840,6 +854,19 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
             <label>الجهة الرقابية<input value={newProduct.regulator} onChange={(e) => setNew('regulator', e.target.value)}/></label>
             <label>الوصف<input value={newProduct.description} onChange={(e) => setNew('description', e.target.value)}/></label>
           </div>
+          <h4>الامتثال الطبي (يُدخل صراحةً)</h4>
+          <div className="inventory-form compact">
+            <label>حالة التسجيل<select value={newProduct.registrationStatus} onChange={(e) => setNew('registrationStatus', e.target.value)}>{['unverified', 'verified', 'expired', 'rejected'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+            <label>انتهاء التسجيل<input type="date" value={newProduct.registrationExpiry} onChange={(e) => setNew('registrationExpiry', e.target.value)}/></label>
+            <label>تصنيف المادة<select value={newProduct.controlledSchedule} onChange={(e) => setNew('controlledSchedule', e.target.value)}>{['none', 'controlled', 'narcotic', 'psychotropic'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+            <label>فئة الجهاز<select value={newProduct.deviceClass} onChange={(e) => setNew('deviceClass', e.target.value)}><option value="">—</option>{['I', 'IIa', 'IIb', 'III', 'IVD'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+            <label>معرّف الجهاز UDI-DI<input value={newProduct.udiDi} onChange={(e) => setNew('udiDi', e.target.value)}/></label>
+            <label>تحذيرات<input value={newProduct.warnings} onChange={(e) => setNew('warnings', e.target.value)}/></label>
+          </div>
+          <div className="phase1-checks">{[
+            ['rxRequired', 'يتطلب وصفة طبية'], ['leafletRequired', 'يتطلب نشرة دوائية معتمدة'],
+          ].map(([key, label]) => <label key={key}><input type="checkbox" checked={!!newProduct[key]} onChange={(e) => setNew(key, e.target.checked)}/> {label}</label>)}</div>
+          <p className="muted">الأصناف المقيدة لا تُعرض ولا تُطلب دون تفويض صرف معتمد؛ الوثائق ترفق وتعتمد من «بوابة الامتثال» في مركز التحكم.</p>
         </div>
       </div>
       {entryMode === 'smart' && showSmartPreview && <div className="workspace-card phase1-smart-preview">
@@ -898,6 +925,20 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
               ['can_sell', 'قابل للبيع'], ['can_buy', 'قابل للشراء'], ['requires_cold', 'يحتاج تبريد'], ['requires_freezer', 'يحتاج تجميد'],
               ['light_sensitive', 'حساس للضوء'], ['humidity_sensitive', 'حساس للرطوبة'], ['fragile', 'قابل للكسر'], ['flammable', 'قابل للاشتعال'],
             ].map(([key, label]) => <label key={key}><input type="checkbox" checked={!!productForm[key]} onChange={(e) => setProductForm({ ...productForm, [key]: e.target.checked })}/> {label}</label>)}</div>
+            <h4>الامتثال الطبي (يُدخل صراحةً)</h4>
+            <div className="inventory-form">
+              <label>حالة التسجيل<select value={productForm.registration_status} onChange={(e) => setProductForm({ ...productForm, registration_status: e.target.value })}>{['unverified', 'verified', 'expired', 'rejected'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label>انتهاء التسجيل<input type="date" value={productForm.registration_expiry} onChange={(e) => setProductForm({ ...productForm, registration_expiry: e.target.value })}/></label>
+              <label>تصنيف المادة<select value={productForm.controlled_schedule} onChange={(e) => setProductForm({ ...productForm, controlled_schedule: e.target.value })}>{['none', 'controlled', 'narcotic', 'psychotropic'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label>فئة الجهاز<select value={productForm.device_class} onChange={(e) => setProductForm({ ...productForm, device_class: e.target.value })}><option value="">—</option>{['I', 'IIa', 'IIb', 'III', 'IVD'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label>معرّف الجهاز UDI-DI<input value={productForm.udi_di} onChange={(e) => setProductForm({ ...productForm, udi_di: e.target.value })}/></label>
+              <label>تحذيرات<input value={productForm.warnings} onChange={(e) => setProductForm({ ...productForm, warnings: e.target.value })}/></label>
+              <label>سبب الإيقاف<input value={productForm.suspension_reason} onChange={(e) => setProductForm({ ...productForm, suspension_reason: e.target.value })}/></label>
+            </div>
+            <div className="phase1-checks">{[
+              ['rx_required', 'يتطلب وصفة طبية'], ['leaflet_required', 'يتطلب نشرة دوائية معتمدة'],
+            ].map(([key, label]) => <label key={key}><input type="checkbox" checked={!!productForm[key]} onChange={(e) => setProductForm({ ...productForm, [key]: e.target.checked })}/> {label}</label>)}</div>
+            {detail?.product?.suspended_at && <p className="muted">أُوقف الصنف في {String(detail.product.suspended_at).slice(0, 10)} · {detail.product.suspension_reason}</p>}
             <button className="primary" disabled={busy} onClick={() => void saveProduct()}><Save size={15}/> حفظ بيانات الصنف</button>
 
             <h4>الوحدات ومعاملات التحويل</h4>

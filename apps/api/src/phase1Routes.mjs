@@ -5,6 +5,7 @@ import { z } from 'zod';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isGtinValid } from './services/complianceGate.mjs';
 
 const uuid = z.string().uuid();
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -62,7 +63,10 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
     units: z.object({ code: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(120), nameEn: z.string().max(120).optional(), unitType: z.enum(['quantity', 'weight', 'volume', 'length', 'area', 'package']).optional(), factor: z.number().positive().optional(), decimals: z.number().int().min(0).max(6).optional(), canSell: z.boolean().optional(), canBuy: z.boolean().optional() }).strict(),
     countries: z.object({ code: z.string().trim().min(2).max(8), name: z.string().trim().min(1).max(120), nameEn: z.string().max(120).optional() }).strict(),
     brands: z.object({ code: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(160), nameEn: z.string().max(160).optional(), countryId: uuid.nullable().optional() }).strict(),
-    manufacturers: z.object({ code: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(200), nameEn: z.string().max(200).optional(), countryId: uuid.nullable().optional(), city: z.string().max(120).optional(), address: z.string().max(300).optional(), website: z.string().max(200).optional(), licenseNo: z.string().max(120).optional(), phone: z.string().max(40).optional(), email: z.string().email().optional(), notes: z.string().max(1000).optional() }).strict(),
+    manufacturers: z.object({ code: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(200), nameEn: z.string().max(200).optional(), countryId: uuid.nullable().optional(), city: z.string().max(120).optional(), address: z.string().max(300).optional(), website: z.string().max(200).optional(), licenseNo: z.string().max(120).optional(),
+      licenseStatus: z.enum(['unverified', 'verified', 'expired', 'rejected']).optional(),
+      licenseExpiry: z.string().date().nullable().optional(),
+      phone: z.string().max(40).optional(), email: z.string().email().optional(), notes: z.string().max(1000).optional() }).strict(),
     categories: z.object({ code: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(160), parentId: uuid.nullable().optional(), description: z.string().max(500).optional() }).strict(),
     attributes: z.object({ code: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(120), nameEn: z.string().max(120).optional(), inputType: z.enum(['select', 'text', 'number', 'date', 'boolean', 'dimension']).optional(), isDimension: z.boolean().optional() }).strict(),
     attributeValues: z.object({ attributeId: uuid, value: z.string().trim().min(1).max(80), label: z.string().trim().min(1).max(120), labelEn: z.string().max(120).optional(), length: z.number().nonnegative().nullable().optional(), width: z.number().nonnegative().nullable().optional(), height: z.number().nonnegative().nullable().optional(), diameter: z.number().nonnegative().nullable().optional(), dimensionUnit: z.string().max(20).nullable().optional(), sortOrder: z.number().int().optional() }).strict(),
@@ -78,7 +82,7 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
     units: { table: 'units', columns: { code: 'code', name: 'name', nameEn: 'name_en', unitType: 'unit_type', factor: 'factor_to_base', decimals: 'decimals', canSell: 'can_sell', canBuy: 'can_buy' } },
     countries: { table: 'countries', columns: { code: 'code', name: 'name', nameEn: 'name_en' } },
     brands: { table: 'brands', columns: { code: 'code', name: 'name', nameEn: 'name_en', countryId: 'country_id' } },
-    manufacturers: { table: 'manufacturers', columns: { code: 'code', name: 'name', nameEn: 'name_en', countryId: 'country_id', city: 'city', address: 'address', website: 'website', licenseNo: 'license_no', phone: 'phone', email: 'email', notes: 'notes' } },
+    manufacturers: { table: 'manufacturers', columns: { code: 'code', name: 'name', nameEn: 'name_en', countryId: 'country_id', city: 'city', address: 'address', website: 'website', licenseNo: 'license_no', licenseStatus: 'license_status', licenseExpiry: 'license_expiry', phone: 'phone', email: 'email', notes: 'notes' } },
     categories: { table: 'categories', columns: { code: 'code', name: 'name', parentId: 'parent_id', description: 'description' } },
     attributes: { table: 'attributes', columns: { code: 'code', name: 'name', nameEn: 'name_en', inputType: 'input_type', isDimension: 'is_dimension' } },
     attributeValues: { table: 'attribute_values', columns: { attributeId: 'attribute_id', value: 'value', label: 'label', labelEn: 'label_en', length: 'length', width: 'width', height: 'height', diameter: 'diameter', dimensionUnit: 'dimension_unit', sortOrder: 'sort_order' } },
@@ -108,7 +112,7 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
       if (kind === 'units') item = (await query(`INSERT INTO units(code,name,name_en,unit_type,factor_to_base,decimals,can_sell,can_buy) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,name_en=EXCLUDED.name_en,unit_type=EXCLUDED.unit_type,factor_to_base=EXCLUDED.factor_to_base,decimals=EXCLUDED.decimals,can_sell=EXCLUDED.can_sell,can_buy=EXCLUDED.can_buy,active=true RETURNING *`, [d.code, d.name, d.nameEn || null, d.unitType || 'quantity', d.factor ?? 1, d.decimals ?? 0, d.canSell ?? true, d.canBuy ?? true])).rows[0];
       else if (kind === 'countries') item = (await query('INSERT INTO countries(code,name,name_en) VALUES($1,$2,$3) ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,name_en=EXCLUDED.name_en,active=true RETURNING *', [d.code, d.name, d.nameEn || null])).rows[0];
       else if (kind === 'brands') item = (await query('INSERT INTO brands(code,name,name_en,country_id) VALUES($1,$2,$3,$4) ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,name_en=EXCLUDED.name_en,country_id=EXCLUDED.country_id,active=true RETURNING *', [d.code, d.name, d.nameEn || null, d.countryId || null])).rows[0];
-      else if (kind === 'manufacturers') item = (await query(`INSERT INTO manufacturers(code,name,name_en,country_id,city,address,website,license_no,phone,email,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,name_en=EXCLUDED.name_en,country_id=EXCLUDED.country_id,city=EXCLUDED.city,address=EXCLUDED.address,website=EXCLUDED.website,license_no=EXCLUDED.license_no,phone=EXCLUDED.phone,email=EXCLUDED.email,notes=EXCLUDED.notes,active=true RETURNING *`, [d.code, d.name, d.nameEn || null, d.countryId || null, d.city || null, d.address || null, d.website || null, d.licenseNo || null, d.phone || null, d.email || null, d.notes || null])).rows[0];
+      else if (kind === 'manufacturers') item = (await query(`INSERT INTO manufacturers(code,name,name_en,country_id,city,address,website,license_no,license_status,license_expiry,phone,email,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,name_en=EXCLUDED.name_en,country_id=EXCLUDED.country_id,city=EXCLUDED.city,address=EXCLUDED.address,website=EXCLUDED.website,license_no=EXCLUDED.license_no,license_status=EXCLUDED.license_status,license_expiry=EXCLUDED.license_expiry,phone=EXCLUDED.phone,email=EXCLUDED.email,notes=EXCLUDED.notes,active=true RETURNING *`, [d.code, d.name, d.nameEn || null, d.countryId || null, d.city || null, d.address || null, d.website || null, d.licenseNo || null, d.licenseStatus || 'unverified', d.licenseExpiry || null, d.phone || null, d.email || null, d.notes || null])).rows[0];
       else if (kind === 'categories') item = (await query('INSERT INTO categories(code,name,parent_id,description) VALUES($1,$2,$3,$4) ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,parent_id=EXCLUDED.parent_id,description=EXCLUDED.description,active=true RETURNING *', [d.code, d.name, d.parentId || null, d.description || null])).rows[0];
       else if (kind === 'attributes') item = (await query('INSERT INTO attributes(code,name,name_en,input_type,is_dimension) VALUES($1,$2,$3,$4,$5) ON CONFLICT(code) DO UPDATE SET name=EXCLUDED.name,name_en=EXCLUDED.name_en,input_type=EXCLUDED.input_type,is_dimension=EXCLUDED.is_dimension,active=true RETURNING *', [d.code, d.name, d.nameEn || null, d.inputType || 'select', d.isDimension ?? false])).rows[0];
       else if (kind === 'attributeValues') item = (await query('INSERT INTO attribute_values(attribute_id,value,label,label_en,length,width,height,diameter,dimension_unit,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(attribute_id,value) DO UPDATE SET label=EXCLUDED.label,label_en=EXCLUDED.label_en,length=EXCLUDED.length,width=EXCLUDED.width,height=EXCLUDED.height,diameter=EXCLUDED.diameter,dimension_unit=EXCLUDED.dimension_unit,sort_order=EXCLUDED.sort_order,active=true RETURNING *', [d.attributeId, d.value, d.label, d.labelEn || null, d.length ?? null, d.width ?? null, d.height ?? null, d.diameter ?? null, d.dimensionUnit || null, d.sortOrder ?? 0])).rows[0];
@@ -263,6 +267,14 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
     requiresSerial: z.boolean().optional(), requiresWarranty: z.boolean().optional(),
     description: z.string().max(4000).optional(),
     registrationNo: z.string().max(120).optional(), regulator: z.string().max(120).optional(),
+    registrationStatus: z.enum(['unverified', 'verified', 'expired', 'rejected']).optional(),
+    registrationExpiry: z.string().date().nullable().optional(),
+    rxRequired: z.boolean().optional(),
+    controlledSchedule: z.enum(['none', 'controlled', 'narcotic', 'psychotropic']).optional(),
+    deviceClass: z.enum(['I', 'IIa', 'IIb', 'III', 'IVD']).nullable().optional(),
+    udiDi: z.string().trim().max(120).nullable().optional(),
+    leafletRequired: z.boolean().optional(),
+    warnings: z.string().max(2000).nullable().optional(),
     mainImage: z.string().max(500).nullable().optional(),
     images: z.array(z.string().max(500)).max(20).optional(),
   }).strict();
@@ -271,6 +283,17 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
   // routes. Product types, fields and rules live in the database, so this
   // function never branches on a product type.
   const createProductRecord = async (c, d, actorId, action, options = {}) => {
+        // A numeric GTIN is never accepted with a bad check digit. Internal,
+        // QR and Code128 identifiers are intentionally unaffected.
+        if (d.barcode && /^(\d{8}|\d{12,14})$/.test(d.barcode) && !isGtinValid(d.barcode)) {
+          throw Object.assign(new Error('INVALID_GTIN'), { status: 400 });
+        }
+        if (d.udiDi && /^(\d{8}|\d{12,14})$/.test(d.udiDi) && !isGtinValid(d.udiDi)) {
+          throw Object.assign(new Error('INVALID_UDI_DI'), { status: 400 });
+        }
+        if (d.deviceClass && !d.udiDi) {
+          throw Object.assign(new Error('DEVICE_UDI_REQUIRED'), { status: 400 });
+        }
         const dup = await c.query('SELECT id FROM products WHERE sku=$1', [d.sku.toUpperCase()]);
         if (dup.rowCount) throw Object.assign(new Error('SKU_EXISTS'), { status: 409 });
 
@@ -335,14 +358,18 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
         }
         const p = (await c.query(`INSERT INTO products(
             sku,name,name_en,short_name,product_type,item_type,category_id,brand_id,country_id,manufacturer_id,
-            barcode,color,size_label,material,shape,description,registration_no,regulator,images,main_image,
+            barcode,color,size_label,material,shape,description,registration_no,regulator,registration_status,
+            registration_expiry,rx_required,controlled_schedule,device_class,udi_di,leaflet_required,warnings,images,main_image,
             tax_rate,min_stock,reorder_point,requires_batch,requires_expiry,requires_serial,requires_warranty,unit,technical_specs)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
-                 $21,$22,$23,$24,$25,$26,$27,$28,$29) RETURNING *`, [
+                 $21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37) RETURNING *`, [
           d.sku.toUpperCase(), d.name, d.nameEn || null, d.shortName || null,
           d.productType || 'consumable', d.itemType || 'stock', d.categoryId || null, d.brandId || null,
           d.countryId || null, d.manufacturerId || null, d.barcode || null, colors, sizeValue?.label || null,
           materials, shapeValue?.label || null, d.description || null, d.registrationNo || null, d.regulator || null,
+          d.registrationStatus || 'unverified', d.registrationExpiry || null, d.rxRequired ?? false,
+          d.controlledSchedule || 'none', d.deviceClass || null, d.udiDi || null,
+          d.leafletRequired ?? false, d.warnings || null,
           JSON.stringify(d.images || []), d.mainImage || null, d.taxRate ?? 0, d.minStock ?? 0,
           d.reorderPoint ?? 0, d.requiresBatch ?? true, d.requiresExpiry ?? false,
           d.requiresSerial ?? false, d.requiresWarranty ?? false,
@@ -823,6 +850,15 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
     description: z.string().max(4000).nullable().optional(), category_id: uuid.nullable().optional(),
     brand_id: uuid.nullable().optional(), manufacturer_id: uuid.nullable().optional(), country_id: uuid.nullable().optional(),
     manufacturer_part_no: z.string().max(120).nullable().optional(), registration_no: z.string().max(120).nullable().optional(),
+    registration_status: z.enum(['unverified', 'verified', 'expired', 'rejected']).optional(),
+    registration_expiry: z.string().date().nullable().optional(),
+    rx_required: z.boolean().optional(),
+    controlled_schedule: z.enum(['none', 'controlled', 'narcotic', 'psychotropic']).optional(),
+    device_class: z.enum(['I', 'IIa', 'IIb', 'III', 'IVD']).nullable().optional(),
+    udi_di: z.string().trim().max(120).nullable().optional(),
+    leaflet_required: z.boolean().optional(),
+    warnings: z.string().max(2000).nullable().optional(),
+    suspension_reason: z.string().max(500).nullable().optional(),
     regulator: z.string().max(120).nullable().optional(), item_type: z.enum(['stock', 'service', 'asset', 'accessory', 'consumable', 'measure']).optional(),
     status: z.enum(['active', 'suspended', 'discontinued', 'not_for_sale']).optional(), can_sell: z.boolean().optional(), can_buy: z.boolean().optional(),
     requires_batch: z.boolean().optional(), requires_expiry: z.boolean().optional(), requires_manufacture_date: z.boolean().optional(),
@@ -846,7 +882,21 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
       if (hiding && await productHasTransactions(req.params.id)) {
         delete body.active;
         body.status = 'suspended';
+        body.suspension_reason = body.suspension_reason || 'HIDE_REQUEST_WITH_TRANSACTIONS';
+        body.suspended_at = new Date().toISOString();
+        body.suspended_by = req.user.sub;
         await audit(req.user.sub, 'product_suspended_instead_of_hidden', 'product', req.params.id, { requested: parsed.data });
+      } else if (body.status === 'suspended') {
+        body.suspension_reason = body.suspension_reason || 'COMPLIANCE_REVIEW';
+        body.suspended_at = new Date().toISOString();
+        body.suspended_by = req.user.sub;
+      } else if (body.status === 'active') {
+        body.suspension_reason = null;
+        body.suspended_at = null;
+        body.suspended_by = null;
+      }
+      if (body.udi_di && /^(\d{8}|\d{12,14})$/.test(body.udi_di) && !isGtinValid(body.udi_di)) {
+        throw Object.assign(new Error('INVALID_UDI_DI'), { status: 400 });
       }
       if (body.images) body.images = JSON.stringify(body.images);
       if (body.custom_fields) body.custom_fields = JSON.stringify(body.custom_fields);

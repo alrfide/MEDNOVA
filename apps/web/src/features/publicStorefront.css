@@ -242,9 +242,31 @@
 .ps-review-form .ps-primary { justify-self: start; }
 .ps-review-form > small { color: var(--ps-muted); font-size: 10px; }
 
+/* Storefront shell additions: scope, shortcuts, ratings, delivery copy */
+.ps-scope { display: inline-flex; align-items: center; border: 1px solid var(--ps-line); border-radius: 10px; padding: 6px 9px; background: #fff; }
+.ps-scope select { border: 0; background: transparent; outline: 0; font-size: 12px; max-width: 160px; color: var(--ps-navy); }
+.ps-shortcuts { border: 1px solid var(--ps-line); background: #fff; color: var(--ps-navy-2); border-radius: 10px; width: 33px; height: 33px; font-weight: 700; }
+.ps-shortcut-help { max-width: 1180px; margin: 12px auto 0; width: calc(100% - 32px); padding: 10px 16px; border-radius: 10px; background: #eef7f9; border: 1px solid #cfe7e6; color: var(--ps-navy-2); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 12px; }
+.ps-shortcut-help kbd { background: #fff; border: 1px solid var(--ps-line); border-radius: 5px; padding: 1px 5px; font-size: 11px; }
+.ps-card-rating { font-size: 11px; align-items: center; gap: 3px; }
+.ps-card-rating b { color: var(--ps-navy); font-size: 11px; }
+.ps-card-rating span { color: var(--ps-muted); }
+.ps-delivery { display: inline-flex; align-items: center; gap: 6px; background: #eefaf9; border: 1px solid #cfe7e6; color: #0b766f; border-radius: 9px; padding: 6px 9px; font-size: 11px; }
+.ps-card-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.ps-chip-rx { background: #fff0f4; color: #b4236f; }
+.ps-chip-controlled, .ps-compliance-badge { background: #fff2cf; color: #7a5914; }
+.ps-compliance-badge { border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 600; }
+.ps-rx-note { background: #fff8e8; border: 1px solid #efd28a; color: #7a5914; border-radius: 9px; padding: 7px 9px; font-size: 11px; line-height: 1.5; }
+.ps-compliance { border-color: #f0d69a; background: #fffdf8; }
+.ps-warning { color: #a34b12; font-size: 12px; line-height: 1.6; }
+.ps-documents { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.ps-documents a { display: inline-flex; border: 1px solid #cfe7e6; border-radius: 8px; padding: 5px 9px; color: var(--ps-navy-2); font-size: 11px; text-decoration: none; background: #fff; }
+.ps-documents a:hover { border-color: var(--ps-teal); }
+
 @media (max-width: 600px) {
   .ps-topbar { padding: 10px 12px; gap: 10px; }
   .ps-search input { width: 130px; }
+  .ps-scope select { max-width: 110px; }
   .ps-main { padding: 16px 12px 30px; }
   .ps-hero { padding: 22px; min-height: 200px; }
   .ps-hero h3 { font-size: 23px; }

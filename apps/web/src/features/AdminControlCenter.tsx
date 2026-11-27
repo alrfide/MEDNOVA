@@ -47,6 +47,11 @@ const moduleGroups: { group: string; items: { key: string; label: string; icon: 
     { key: 'facets', label: 'فلاتر البحث', icon: <ListFilter size={15} /> },
     { key: 'knowledge', label: 'قاعدة المعرفة الطبية', icon: <Package size={15} /> },
   ] },
+  { group: 'الامتثال الطبي', items: [
+    { key: 'compliance', label: 'بوابة الامتثال', icon: <ShieldCheck size={15} /> },
+    { key: 'documents', label: 'الوثائق والنشرات', icon: <FileText size={15} /> },
+    { key: 'authorizations', label: 'تفويضات الصرف', icon: <ShieldCheck size={15} /> },
+  ] },
   { group: 'النظام', items: [
     { key: 'settings', label: 'الإعدادات العامة', icon: <Settings2 size={15} /> },
     { key: 'permissions', label: 'الصلاحيات', icon: <ShieldCheck size={15} /> },
@@ -586,6 +591,51 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
             <button title="تجاهل" onClick={() => void apiRequest(`/api/admin/product-enrichment/runs/${row.id}/resolve`, { method: 'POST', body: { status: 'dismissed' } }).then(reload).catch((e: any) => notify('تعذر التجاهل: ' + e.message))}><X size={13} /></button>
           </>
         : null,
+    },
+    compliance: {
+      key: 'compliance', title: 'بوابة الامتثال الطبي',
+      note: 'الأصناف التي تحتاج قراراً تنظيمياً: تسجيل منتهٍ أو رخصة مصنع غير سارية أو نشرة دوائية مفقودة أو انحراف حراري غير محسوم. أي قرار هنا موثّق ولا يغيّر قواعد FEFO أو المخزون.',
+      columns: ['sku', 'name', 'reasons', 'registration_status', 'license_status', 'open_excursions'],
+      fields: [], readOnly: true, editable: false,
+      load: async () => (await apiRequest('/api/admin/compliance/queue')).items,
+      save: async () => undefined,
+      extra: (row, reload) => <>
+        <button title="تحقق من التسجيل" onClick={() => void apiRequest(`/api/admin/compliance/products/${row.id}/verify-registration`, { method: 'POST', body: { status: 'verified' } }).then(reload).catch((e: any) => notify('تعذر التحقق: ' + e.message))}><Check size={13} /></button>
+        <button title="رفض التسجيل" onClick={() => void apiRequest(`/api/admin/compliance/products/${row.id}/verify-registration`, { method: 'POST', body: { status: 'rejected' } }).then(reload).catch((e: any) => notify('تعذر الرفض: ' + e.message))}><X size={13} /></button>
+      </>,
+    },
+    documents: {
+      key: 'documents', title: 'الوثائق والنشرات المعتمدة',
+      note: 'النسخ المعتمدة فقط التي تُعلَّم للعامة تظهر في صفحة المنتج. المسودة والمرفوضة تبقى في قائمة المراجعة.',
+      columns: ['product_name', 'doc_type', 'language', 'version', 'approval_status'],
+      fields: [], readOnly: true, editable: false,
+      load: async () => (await apiRequest('/api/admin/compliance/documents')).items,
+      save: async () => undefined,
+      extra: (row, reload) => <>
+        <button title="اعتماد ونشر" onClick={() => void apiRequest(`/api/admin/compliance/documents/${row.id}`, { method: 'PATCH', body: { approvalStatus: 'approved', publicVisible: true } }).then(reload).catch((e: any) => notify('تعذر الاعتماد: ' + e.message))}><Check size={13} /></button>
+        <button title="رفض" onClick={() => void apiRequest(`/api/admin/compliance/documents/${row.id}`, { method: 'PATCH', body: { approvalStatus: 'rejected', publicVisible: false } }).then(reload).catch((e: any) => notify('تعذر الرفض: ' + e.message))}><X size={13} /></button>
+      </>,
+    },
+    authorizations: {
+      key: 'authorizations', title: 'تفويضات صرف الأدوية المقيدة',
+      note: 'لا يُطلب دواء بوصفة أو مادة مقيدة دون تفويض معتمد. التفويض موثّق، محدد بوقت، ويُعاد فحصه عند تأكيد الطلب.',
+      columns: ['product_name', 'authorization_ref', 'prescriber', 'decision', 'created_at'],
+      fields: [
+        { key: 'productId', label: 'معرّف الصنف *' },
+        { key: 'authorizationRef', label: 'رقم التفويض *' },
+        { key: 'prescriber', label: 'الطبيب المصفّح' },
+        { key: 'patientRef', label: 'رقم المريض/الملف' },
+        { key: 'expiresAt', label: 'ينتهي في (ISO)' },
+      ],
+      editable: false,
+      bodyMap: (form) => ({ productId: form.productId, authorizationRef: form.authorizationRef,
+        prescriber: form.prescriber || null, patientRef: form.patientRef || null, expiresAt: form.expiresAt || null }),
+      load: async () => (await apiRequest('/api/admin/compliance/authorizations')).items,
+      save: (form) => apiRequest('/api/admin/compliance/authorizations', { method: 'POST', body: form }),
+      extra: (row, reload) => <>
+        <button title="اعتماد" onClick={() => void apiRequest(`/api/admin/compliance/authorizations/${row.id}/decision`, { method: 'POST', body: { decision: 'approved' } }).then(reload).catch((e: any) => notify('تعذر الاعتماد: ' + e.message))}><Check size={13} /></button>
+        <button title="رفض" onClick={() => void apiRequest(`/api/admin/compliance/authorizations/${row.id}/decision`, { method: 'POST', body: { decision: 'rejected' } }).then(reload).catch((e: any) => notify('تعذر الرفض: ' + e.message))}><X size={13} /></button>
+      </>,
     },
     jobs: {
       key: 'jobs', title: 'المهام والعمليات', note: 'سجل العمليات الخلفية (استيراد، فهرسة، معالجة صور) وحالتها.',

@@ -117,7 +117,11 @@ export function registerStorefrontRoutes({ app, query }) {
 
   const productFilters = async (req) => {
     const params = [];
-    const where = ['p.active=true', "p.status='active'", 'p.can_sell=true'];
+    // Compliance gate is additive: retain all existing stock/safety filters and
+    // exclude regulated products whose registration, documents or cold chain
+    // are not currently valid.
+    const where = ['p.active=true', "p.status='active'", 'p.can_sell=true',
+      'NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)'];
     const add = (value) => { params.push(value); return `$${params.length}`; };
 
     const q = String(req.query.q || '').trim();
@@ -163,6 +167,7 @@ export function registerStorefrontRoutes({ app, query }) {
   };
 
   const productSelect = `SELECT p.id,p.sku,p.name,p.name_en,p.main_image,c.name AS category,c.id AS category_id,
+    p.rx_required,p.controlled_schedule,p.registration_status,p.registration_no,p.device_class,p.udi_di,p.warnings,
     pr.code AS profile_code,COALESCE(base.price,0) AS price,COALESCE(stock.available,0) AS available
     FROM products p
     LEFT JOIN categories c ON c.id=p.category_id
@@ -263,7 +268,8 @@ export function registerStorefrontRoutes({ app, query }) {
   app.get('/api/store/products/:id', guarded(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_ID');
     const channel = await channelFor(req);
-    const row = (await query(`${productSelect} WHERE p.id=$1 AND p.active=true AND p.status='active' AND p.can_sell=true`, [req.params.id])).rows[0];
+    const row = (await query(`${productSelect} WHERE p.id=$1 AND p.active=true AND p.status='active' AND p.can_sell=true
+      AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)`, [req.params.id])).rows[0];
     if (!row) return fail(res, 404, 'PRODUCT_NOT_AVAILABLE');
     const display = (await query(`SELECT d.field_code,COALESCE(o.label,d.field_label) AS label,
       d.display_section,d.field_sort,d.value,d.value_label
@@ -275,7 +281,13 @@ export function registerStorefrontRoutes({ app, query }) {
       ORDER BY COALESCE(o.sort_order,d.field_sort),d.field_code`, [req.params.id, channel?.id || null])).rows;
     const customAttributes = (await query(`SELECT code,label,label_en,value,value_label,unit
       FROM product_custom_attributes WHERE product_id=$1 AND active=true ORDER BY code`, [req.params.id])).rows;
+    // Only approved, public, currently effective documents are published.
+    const documents = (await query(`SELECT doc_type,language,version,title,url,effective_from,effective_to
+      FROM product_documents WHERE product_id=$1 AND approval_status='approved' AND public_visible=true
+        AND (effective_from IS NULL OR effective_from <= CURRENT_DATE)
+        AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)
+      ORDER BY doc_type,language,version DESC LIMIT 50`, [req.params.id])).rows;
     const [item] = await applyChannelPrices(channel, [row]);
-    res.json({ item: { ...item, display, customAttributes }, channel: publicChannel(channel) });
+    res.json({ item: { ...item, display, customAttributes, documents }, channel: publicChannel(channel) });
   }));
 }

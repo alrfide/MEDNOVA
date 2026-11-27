@@ -500,6 +500,131 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.ok(runs.data.items.some((run) => run.productId === productId && run.status === 'accepted'));
     });
 
+    await t.test('regulated products need approved evidence and dispensing authorisation', async () => {
+      const sku = `RX-${suffix}`;
+      const unit = (await db.query('SELECT id FROM units WHERE active=true ORDER BY code LIMIT 1')).rows[0];
+      assert.ok(unit, 'no active unit available for product creation');
+      const badGtin = await call('/api/db/products/full', {
+        method: 'POST', session: admin,
+        body: { sku: `RXBAD-${suffix}`, name: 'GTIN غير صالح', baseUnitId: unit.id, barcode: '5901234123458' },
+      });
+      assert.equal(badGtin.status, 400, JSON.stringify(badGtin.data));
+      assert.equal(badGtin.data.error, 'INVALID_GTIN');
+
+      const udi = `UDI-${suffix}`;
+      const productBody = {
+        name: `دواء مقيد ${suffix}`, baseUnitId: unit.id, barcode: '5901234123457', price: 10,
+        registrationNo: `REG-${suffix}`, registrationStatus: 'verified', rxRequired: true,
+        controlledSchedule: 'controlled', deviceClass: 'IIa', udiDi: udi,
+        leafletRequired: true, warnings: 'تحذير اختبار',
+      };
+      const created = await call('/api/db/products/full', {
+        method: 'POST', session: admin, body: { ...productBody, sku },
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.data));
+      const productId = created.data.product.id;
+      // New prices default to the database's local CURRENT_DATE; the pricing
+      // engine compares against a UTC day. Align the fixture to keep this test
+      // about compliance rather than the pre-existing timezone edge case.
+      await db.query("UPDATE product_prices SET valid_from='2020-01-01' WHERE product_id=$1", [productId]);
+      const duplicateUdi = await call('/api/db/products/full', {
+        method: 'POST', session: admin, body: { ...productBody, sku: `RXDUP-${suffix}`, barcode: undefined },
+      });
+      assert.equal(duplicateUdi.status, 409, 'duplicate UDI-DI was accepted');
+      cleanup(async () => {
+        await db.query('DELETE FROM sales_order_reservations WHERE order_id IN (SELECT order_id FROM sales_order_lines WHERE product_id=$1)', [productId]);
+        await db.query('DELETE FROM sales_order_lines WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM controlled_dispense_authorizations WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_documents WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM stock_balances WHERE batch_id IN (SELECT id FROM batches WHERE product_id=$1)', [productId]);
+        await db.query('DELETE FROM batches WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_prices WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_quantity_prices WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_units WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_variants WHERE product_id=$1', [productId]);
+        await db.query("DELETE FROM barcodes WHERE entity_type='product' AND entity_id=$1", [productId]);
+        await db.query('DELETE FROM products WHERE id=$1', [productId]);
+      });
+
+      const hidden = await call(`/api/store/products/${productId}`);
+      assert.equal(hidden.status, 404, 'product without an approved leaflet was published');
+      const queue = await call('/api/admin/compliance/queue', { session: admin });
+      assert.equal(queue.status, 200, JSON.stringify(queue.data));
+      const queueRow = queue.data.items.find((row) => row.id === productId);
+      assert.ok(queueRow, 'product missing from the compliance queue');
+      assert.ok(queueRow.reasons.includes('REQUIRED_LEAFLET_MISSING'));
+
+      const draft = await call(`/api/admin/compliance/products/${productId}/documents`, {
+        method: 'POST', session: admin,
+        body: { docType: 'leaflet', language: 'ar', version: '1', title: 'نشرة دوائية', url: 'https://example.org/leaflet.pdf' },
+      });
+      assert.equal(draft.status, 201, JSON.stringify(draft.data));
+      const publicBefore = await call(`/api/store/products/${productId}/documents`);
+      assert.equal(publicBefore.status, 200);
+      assert.equal(publicBefore.data.items.length, 0, 'draft document leaked to the public');
+      const approved = await call(`/api/admin/compliance/documents/${draft.data.item.id}`, {
+        method: 'PATCH', session: admin, body: { approvalStatus: 'approved', publicVisible: true },
+      });
+      assert.equal(approved.status, 200, JSON.stringify(approved.data));
+      const publicAfter = await call(`/api/store/products/${productId}/documents`);
+      assert.equal(publicAfter.data.items.length, 1, 'approved public document was not published');
+      const visible = await call(`/api/store/products/${productId}`);
+      assert.equal(visible.status, 200, JSON.stringify(visible.data));
+      assert.equal(visible.data.item.rx_required, true);
+      assert.equal(visible.data.item.documents.length, 1);
+
+      const warehouseId = (await call('/api/db/store/checkout/warehouses', { session: buyer })).data.items[0].id;
+      const batch = (await db.query(
+        "INSERT INTO batches(product_id,batch_no,expiry_date,status) VALUES($1,$2,'2035-01-01','active') RETURNING id",
+        [productId, `RXB-${suffix}`],
+      )).rows[0];
+      await db.query(
+        "INSERT INTO stock_balances(warehouse_id,batch_id,quantity,reserved,quality_status) VALUES($1,$2,5,0,'available')",
+        [warehouseId, batch.id],
+      );
+      const orderBody = { warehouseId, lines: [{ productId, enteredQuantity: 1 }] };
+      const blocked = await call('/api/db/store/orders', {
+        method: 'POST', session: buyer, body: orderBody, idem: `RXBLOCK-${suffix}`,
+      });
+      assert.equal(blocked.status, 409, JSON.stringify(blocked.data));
+      assert.equal(blocked.data.error, 'RX_AUTHORIZATION_REQUIRED');
+
+      const auth = await call('/api/admin/compliance/authorizations', {
+        method: 'POST', session: admin,
+        body: { productId, authorizationRef: `AUTH-${suffix}`, prescriber: 'د. اختبار', patientRef: 'P-1' },
+      });
+      assert.equal(auth.status, 201, JSON.stringify(auth.data));
+      const decided = await call(`/api/admin/compliance/authorizations/${auth.data.item.id}/decision`, {
+        method: 'POST', session: admin, body: { decision: 'approved' },
+      });
+      assert.equal(decided.status, 200, JSON.stringify(decided.data));
+      const allowed = await call('/api/db/store/orders', {
+        method: 'POST', session: buyer, body: orderBody, idem: `RXOK-${suffix}`,
+      });
+      assert.equal(allowed.status, 201, JSON.stringify(allowed.data));
+      const orderId = allowed.data.order.id;
+      cleanup(async () => {
+        await db.query('DELETE FROM sales_order_reservations WHERE order_id=$1', [orderId]);
+        await db.query('DELETE FROM sales_order_lines WHERE order_id=$1', [orderId]);
+        await db.query('DELETE FROM idempotency_keys WHERE key=$1', [`RXOK-${suffix}`]);
+        await db.query('DELETE FROM idempotency_keys WHERE key=$1', [`RXBLOCK-${suffix}`]);
+        await db.query('DELETE FROM sales_orders WHERE id=$1', [orderId]);
+      });
+
+      const excursion = await call(`/api/admin/compliance/batches/${batch.id}/excursion`, {
+        method: 'POST', session: admin, body: { minTemperature: 12, reason: 'اختبار انحراف حراري' },
+      });
+      assert.equal(excursion.status, 201, JSON.stringify(excursion.data));
+      const hiddenAgain = await call(`/api/store/products/${productId}`);
+      assert.equal(hiddenAgain.status, 404, 'product with an open cold excursion was published');
+      const resolved = await call(`/api/admin/compliance/batches/${batch.id}/excursion/resolve`, {
+        method: 'POST', session: admin, body: { decision: 'مقبول بعد مراجعة الاختبار' },
+      });
+      assert.equal(resolved.status, 200, JSON.stringify(resolved.data));
+      const visibleAgain = await call(`/api/store/products/${productId}`);
+      assert.equal(visibleAgain.status, 200);
+    });
+
     await t.test('invalid preview tokens are rate limited per caller', async () => {
       const headers = { 'X-Test-Client': `limit-${suffix.toLowerCase()}` };
       let last;

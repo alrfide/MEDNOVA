@@ -23,6 +23,8 @@ import { registerStorefrontRoutes } from './storefrontRoutes.mjs';
 import { registerCommerceRoutes } from './commerceRoutes.mjs';
 import { registerSeoRoutes } from './seoRoutes.mjs';
 import { registerProductEnrichmentRoutes } from './productEnrichmentRoutes.mjs';
+import { registerComplianceRoutes } from './complianceRoutes.mjs';
+import { assertProductsCompliant } from './services/complianceGate.mjs';
 import { observeRequest, metricsData, metricsText } from './observability.mjs';
 import { startWebhookWorker, processWebhookJobs } from './services/webhookWorker.mjs';
 const app=express();
@@ -181,6 +183,9 @@ app.post('/api/db/purchase-orders/:id/receive',auth,allow('admin','warehouse'),a
 app.post('/api/db/sales-orders/:id/confirm',auth,allow('admin','sales'),async(req:any,res:any)=>{
  if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});if(!z.string().uuid().safeParse(req.params.id).success)return res.status(400).json({error:'INVALID_ORDER_ID'});
  try{const r=await withTransaction(async(c:any)=>{const q=await c.query("SELECT id,status,warehouse_id FROM sales_orders WHERE id=$1 FOR UPDATE",[req.params.id]);if(!q.rowCount)throw Object.assign(new Error('ORDER_NOT_FOUND'),{status:404});if(q.rows[0].status!=='submitted')throw Object.assign(new Error('INVALID_ORDER_TRANSITION'),{status:409});const lines=await c.query('SELECT id,product_id,quantity FROM sales_order_lines WHERE order_id=$1 ORDER BY id',[req.params.id]);if(!lines.rowCount)throw Object.assign(new Error('ORDER_LINES_REQUIRED'),{status:409});
+  // Compliance is re-checked at confirmation time: authorisations may have
+  // expired or a document may have been withdrawn since the order was placed.
+  await assertProductsCompliant(c, lines.rows.map((line:any)=>line.product_id), {requireAuthorization:true});
   const warehouseId=q.rows[0].warehouse_id;let reservedUnits=0;
   for(const line of lines.rows){let remaining=Number(line.quantity);
     const balances=await c.query("SELECT s.batch_id,s.quantity,s.reserved FROM stock_balances s JOIN batches b ON b.id=s.batch_id WHERE s.warehouse_id=$1 AND b.product_id=$2 AND s.quantity>s.reserved AND b.status='active' AND (b.expiry_date IS NULL OR b.expiry_date>=CURRENT_DATE) ORDER BY b.expiry_date ASC NULLS LAST,b.id FOR UPDATE OF s",[warehouseId,line.product_id]);
@@ -284,6 +289,10 @@ app.post('/api/db/store/orders',auth,allow('buyer'),async(req:any,res:any)=>{
    if(!warehouse)throw Object.assign(new Error('WAREHOUSE_NOT_FOUND'),{status:404});
    const orderNo=`SO-${Date.now()}-${randomUUID().slice(0,8).toUpperCase()}`;
    const header=(await client.query("INSERT INTO sales_orders(order_no,buyer_id,tenant_id,warehouse_id,status,created_by) VALUES($1,$2,$2,$3,'submitted',$4) RETURNING id,order_no,buyer_id,warehouse_id,status,created_at",[orderNo,orgId,parsed.data.warehouseId,req.user.sub])).rows[0];
+   // Regulated-product gate: no order may be placed for an invalid registration,
+   // invalid manufacturer licence, missing leaflet, unresolved cold excursion,
+   // or Rx/controlled item without an approved dispensing authorisation.
+   await assertProductsCompliant(client, parsed.data.lines.map((line:any)=>line.productId), {requireAuthorization:true});
    const priced=await buildPricedLines(client,orgId,parsed.data.lines);
    const lines=await insertOrderLines(client,{kind:'sale',orderId:header.id,tenantId:orgId,lines:priced});
    await client.query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[req.user.sub,'store_order_created','sales_order',header.id,{lineCount:lines.length,via:'buyer_store'}]);
@@ -346,6 +355,7 @@ registerStorefrontRoutes({app,query});
 registerCommerceRoutes({app,query,withTransaction,auth,allow});
 registerSeoRoutes({app,query});
 registerProductEnrichmentRoutes({app,auth,allow,query,withTransaction});
+registerComplianceRoutes({app,auth,allow,query,withTransaction});
 const port=Number(process.env.PORT||4100);
 async function start(){
  if(production&&(!JWT_SECRET||JWT_SECRET.length<32||JWT_SECRET.startsWith('CHANGE_ME'))){console.error('Production startup blocked: JWT_SECRET must be at least 32 characters.');process.exit(1);}

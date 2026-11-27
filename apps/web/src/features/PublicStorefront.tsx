@@ -162,8 +162,36 @@ function normalizeImage(value: any): string {
   return /^(https?:|\/|data:image\/)/i.test(url) ? url : '';
 }
 
-function ProductCard({product, locale, currency, inCart, favorite, comparing, onOpen, onAdd, onFavorite, onCompare}: {
+// Published document links use the same narrow URL allowlist as images.
+function safeDocumentHref(value: any): string {
+  const url = textOf(value, 'ar').trim();
+  return /^https?:\/\/[^\s<>"']+$/i.test(url) || url.startsWith('/') ? url : '';
+}
+
+// Published review counts for product cards. Read-only, bounded to 50 ids per
+// request, and channel-scoped like the per-product review list.
+function useReviewSummaries(items: AnyRecord[], channelCode: string): Record<string, AnyRecord> {
+  const [summaries, setSummaries] = useState<Record<string, AnyRecord>>({});
+  const ids = items.map((item) => String(item.id)).filter(Boolean).slice(0, 50);
+  const key = ids.join(',');
+  useEffect(() => {
+    if (!key) { setSummaries({}); return; }
+    let alive = true;
+    const params = new URLSearchParams({productIds: key, channel: channelCode});
+    apiRequest(`/api/store/reviews/summary?${params.toString()}`)
+      .then((data: any) => {
+        if (!alive) return;
+        setSummaries(Object.fromEntries((data.items || []).map((row: AnyRecord) => [String(row.productId), row])));
+      })
+      .catch(() => { if (alive) setSummaries({}); });
+    return () => { alive = false; };
+  }, [key, channelCode]);
+  return summaries;
+}
+
+function ProductCard({product, locale, currency, inCart, favorite, comparing, rating, onOpen, onAdd, onFavorite, onCompare}: {
   product: AnyRecord; locale: string; currency: string; inCart: number; favorite: boolean; comparing: boolean;
+  rating?: AnyRecord;
   onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void;
   onFavorite: (product: AnyRecord) => void; onCompare: (product: AnyRecord) => void;
 }) {
@@ -181,9 +209,16 @@ function ProductCard({product, locale, currency, inCart, favorite, comparing, on
       <Heart size={16} fill={favorite ? 'currentColor' : 'none'}/>
     </button>
     <div className="ps-card-body">
-      {textOf(product.category, locale) && <span className="ps-chip ps-chip-sm">{textOf(product.category, locale)}</span>}
+      <span className="ps-card-badges">
+        {textOf(product.category, locale) && <span className="ps-chip ps-chip-sm">{textOf(product.category, locale)}</span>}
+        {product.rx_required && <span className="ps-chip ps-chip-sm ps-chip-rx">{locale === 'en' ? 'Rx' : 'بوصفة'}</span>}
+        {String(product.controlled_schedule || 'none') !== 'none' && <span className="ps-chip ps-chip-sm ps-chip-controlled">{locale === 'en' ? 'Controlled' : 'مقيد'}</span>}
+      </span>
       <h3><button type="button" onClick={() => onOpen(String(product.id))}>{name}</button></h3>
       <small dir="ltr">{textOf(product.sku, locale)}</small>
+      {Number(rating?.count || 0) > 0 && <span className="ps-card-rating ps-stars" aria-label={`${Number(rating.average).toFixed(1)} / 5, ${rating.count} ${locale === 'en' ? 'reviews' : 'تقييم'}`}>
+        <Star size={13} fill="currentColor"/><b>{Number(rating.average).toFixed(1)}</b><span>({Number(rating.count)})</span>
+      </span>}
       <div className="ps-card-bottom">
         <b>{money(product.price, currency, locale)}</b>
         <button type="button" className="ps-add" disabled={available <= 0} onClick={() => onAdd(product)}
@@ -211,6 +246,7 @@ function ProductCollection({source, locale, currency, variant, cart, channelCode
 }) {
   const [result, setResult] = useState<CatalogResponse>({items: [], total: 0, limit: 0, offset: 0});
   const [error, setError] = useState('');
+  const ratings = useReviewSummaries(result.items, source.channel || channelCode);
   const key = JSON.stringify(source);
   useEffect(() => {
     let alive = true;
@@ -226,6 +262,7 @@ function ProductCollection({source, locale, currency, variant, cart, channelCode
     {!error && result.items.map((product) => <ProductCard key={product.id} product={product} locale={locale} currency={currency}
       inCart={cart.find((line) => line.productId === product.id)?.quantity || 0}
       favorite={favorites.includes(String(product.id))} comparing={compareIds.includes(String(product.id))}
+      rating={ratings[String(product.id)]}
       onOpen={onOpen} onAdd={onAdd} onFavorite={onFavorite} onCompare={onCompare}/>)}
     {!error && !result.items.length && <p className="ps-empty" role="status">{locale === 'en' ? 'No products to show yet.' : 'لا توجد منتجات لعرضها حالياً.'}</p>}
   </div>;
@@ -249,6 +286,7 @@ export default function PublicStorefront() {
   const [recent, setRecent] = useState<RecentlyViewed[]>(() => loadRecentlyViewed());
   const [compare, setCompare] = useState<CompareItem[]>(() => loadCompare());
   const [compareOpen, setCompareOpen] = useState(false);
+  const [shortcutHelp, setShortcutHelp] = useState(false);
   const [compareDetails, setCompareDetails] = useState<AnyRecord[]>([]);
   const [related, setRelated] = useState<AnyRecord[]>([]);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
@@ -261,6 +299,7 @@ export default function PublicStorefront() {
   const [catalog, setCatalog] = useState<CatalogResponse>({items: [], total: 0, limit: 12, offset: 0});
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [query, setQuery] = useState<CatalogState>(() => initialCatalog());
+  const catalogRatings = useReviewSummaries(catalog.items, channelCode);
   const [searchDraft, setSearchDraft] = useState(() => initialCatalog().q);
   const [suggestions, setSuggestions] = useState<AnyRecord[]>([]);
   const [suggestOpen, setSuggestOpen] = useState(false);
@@ -311,6 +350,9 @@ export default function PublicStorefront() {
     || textOf(settings.store_address, locale);
   const phone = configText(channel.settings, locale, ['store_phone', 'phone'])
     || textOf(settings.store_phone, locale);
+  // Configured fulfilment copy only — never a computed or promised server date.
+  const deliveryText = configText(channel.settings, locale, ['delivery_estimate', 'deliveryText', 'delivery'])
+    || textOf(settings.delivery_estimate ?? settings.deliveryText, locale);
 
   useEffect(() => {
     const onPop = () => setRoute(parseRoute());
@@ -524,16 +566,33 @@ export default function PublicStorefront() {
     return () => { alive = false; };
   }, [detail, channelCode]);
 
+  // Keyboard shortcuts mirror the familiar storefront shell: / focuses search,
+  // c/f open cart/favourites, ? shows hints, Escape closes any overlay. They are
+  // ignored while typing in a field so Arabic text entry is never interrupted.
   useEffect(() => {
-    if (!detailId && !cartOpen && !favoritesOpen && !compareOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setDetailId(''); setCartOpen(false); setFavoritesOpen(false); setCompareOpen(false);
+        setDetailId(''); setCartOpen(false); setFavoritesOpen(false); setCompareOpen(false); setShortcutHelp(false);
+        return;
       }
+      const target = event.target as HTMLElement | null;
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+      if (event.metaKey || event.ctrlKey) {
+        if (event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          document.getElementById('ps-search')?.focus();
+        }
+        return;
+      }
+      if (event.altKey) return;
+      if (event.key === '/') { event.preventDefault(); document.getElementById('ps-search')?.focus(); }
+      else if (event.key.toLowerCase() === 'c') setCartOpen(true);
+      else if (event.key.toLowerCase() === 'f') setFavoritesOpen(true);
+      else if (event.key === '?') setShortcutHelp((current) => !current);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [detailId, cartOpen, favoritesOpen, compareOpen]);
+  }, []);
 
   const addToCart = useCallback((product: AnyRecord) => {
     setCart((current) => addCartLine(current, {
@@ -695,6 +754,11 @@ export default function PublicStorefront() {
     }
     return out;
   }, [bootstrap, locale]);
+
+  // Search scope reuses published collection/page rules; it never invents a
+  // category filter. The value maps back to the same query keys used by chips.
+  const searchScopes = useMemo(() => chips.filter((chip) => chip.key !== 'page'), [chips]);
+  const activeScope = searchScopes.find((chip) => String(query[chip.key as keyof CatalogState]) === chip.value)?.value || '';
 
   const renderBlock = (block: AnyRecord, index: number) => {
     if (block.visible === false) return null;
@@ -869,6 +933,9 @@ export default function PublicStorefront() {
           {phone && <a href={`tel:${phone}`}><Phone size={14}/>{phone}</a>}
         </div>
         <div className="ps-header-actions">
+          <button type="button" className="ps-shortcuts" onClick={() => setShortcutHelp((current) => !current)}
+            aria-label={locale === 'en' ? 'Keyboard shortcuts' : 'اختصارات لوحة المفاتيح'}
+            title={locale === 'en' ? 'Keyboard shortcuts (?)' : 'اختصارات لوحة المفاتيح (?)'}>?</button>
           <button type="button" className="ps-lang" onClick={() => {
             const next = locale === 'en' ? 'ar' : 'en';
             try { localStorage.setItem('mednova_store_locale', next); } catch { /* storage disabled */ }
@@ -888,6 +955,18 @@ export default function PublicStorefront() {
               {channels.map((item: AnyRecord) => <option key={String(item.code)} value={String(item.code)}>
                 {locale === 'en' ? textOf(item.name_en, 'en') || textOf(item.name, locale) : textOf(item.name, locale)} · {String(item.code)}
               </option>)}
+            </select>
+          </label>}
+          {searchScopes.length > 0 && <label className="ps-scope">
+            <span className="ps-sr-only">{locale === 'en' ? 'Search scope' : 'نطاق البحث'}</span>
+            <select value={activeScope} aria-label={locale === 'en' ? 'Search scope' : 'نطاق البحث'} onChange={(event) => {
+              const value = event.target.value;
+              setSuggestOpen(false);
+              setQuery((current) => ({...current, categoryId: '', profileCode: '', collectionId: '',
+                ...(value ? {[searchScopes.find((chip) => chip.value === value)!.key]: value} : {}), offset: 0}));
+            }}>
+              <option value="">{locale === 'en' ? 'All products' : 'كل المنتجات'}</option>
+              {searchScopes.map((chip) => <option key={`${chip.key}-${chip.value}`} value={chip.value}>{chip.label}</option>)}
             </select>
           </label>}
           <form className="ps-search" role="search" onSubmit={(event) => {
@@ -934,6 +1013,10 @@ export default function PublicStorefront() {
 
     {(loadingBoot || loadingPage) && <p className="ps-status" role="status">{locale === 'en' ? 'Loading store…' : 'جارٍ تحميل المتجر…'}</p>}
     {notice && <p className="ps-status ps-status-warn" role="status">{notice}</p>}
+    {shortcutHelp && <div className="ps-shortcut-help" role="status">
+      <b>{locale === 'en' ? 'Keyboard shortcuts' : 'اختصارات لوحة المفاتيح'}</b>
+      <span><kbd>/</kbd> {locale === 'en' ? 'Search' : 'البحث'} · <kbd>Ctrl/⌘ K</kbd> {locale === 'en' ? 'Search' : 'البحث'} · <kbd>c</kbd> {locale === 'en' ? 'Cart' : 'السلة'} · <kbd>f</kbd> {locale === 'en' ? 'Favourites' : 'المفضلة'} · <kbd>Esc</kbd> {locale === 'en' ? 'Close' : 'إغلاق'}</span>
+    </div>}
     {route.kind === 'preview' && <div className="ps-preview-banner">
       <strong>{locale === 'en' ? 'Draft preview' : 'معاينة مسودة'}</strong>
       <span>{locale === 'en' ? 'Expires' : 'تنتهي'} {pageData?.expiresAt ? new Date(pageData.expiresAt).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE') : (locale === 'en' ? 'soon' : 'قريباً')}</span>
@@ -1036,6 +1119,7 @@ export default function PublicStorefront() {
               {catalog.items.map((product) => <ProductCard key={product.id} product={product} locale={locale} currency={currency}
                 inCart={cart.find((line) => line.productId === product.id)?.quantity || 0}
                 favorite={isFavorite(favorites, String(product.id))} comparing={isComparing(compare, String(product.id))}
+                rating={catalogRatings[String(product.id)]}
                 onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare}/>)}
             </div>
               : <p className="ps-empty" role="status">{locale === 'en' ? 'No products match your filters.' : 'لا توجد منتجات تطابق التصفية المحددة.'}</p>}
@@ -1082,11 +1166,18 @@ export default function PublicStorefront() {
               </div>}
             </div>
             <div><span className="ps-chip">{textOf(detail.category, locale)}</span><small dir="ltr">{textOf(detail.sku, locale)}</small>
+              {(detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none') && <span className="ps-compliance-badge">
+                {detail.rx_required ? (locale === 'en' ? 'Prescription required' : 'يتطلب وصفة طبية') : (locale === 'en' ? 'Controlled product' : 'منتج مقيد')}
+              </span>}
               <b>{money(detail.price, currency, locale)}</b>
               <span>{locale === 'en' ? 'Available' : 'متاح'}: {Number(detail.available || 0).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</span>
-              <button type="button" className="ps-primary" disabled={Number(detail.available || 0) <= 0} onClick={() => addToCart(detail)}>
+              {deliveryText && <span className="ps-delivery"><Package size={14}/>{deliveryText}</span>}
+              <button type="button" className="ps-primary" disabled={Number(detail.available || 0) <= 0 || (detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none')} onClick={() => addToCart(detail)}>
                 {locale === 'en' ? 'Add to cart' : 'أضف إلى السلة'}
               </button>
+              {(detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none') && <span className="ps-rx-note">
+                {locale === 'en' ? 'Add to cart is disabled: an approved dispensing authorisation is required before ordering.' : 'إضافة المنتج للسلة متوقفة؛ يلزم تفويض صرف معتمد قبل طلبه.'}
+              </span>}
               <button type="button" className="ps-detail-fav" aria-pressed={isFavorite(favorites, String(detail.id))} onClick={() => toggleProductFavorite(detail)}>
                 <Heart size={15} fill={isFavorite(favorites, String(detail.id)) ? 'currentColor' : 'none'}/>
                 {isFavorite(favorites, String(detail.id)) ? (locale === 'en' ? 'Saved' : 'في المفضلة') : (locale === 'en' ? 'Save' : 'أضف للمفضلة')}
@@ -1105,6 +1196,36 @@ export default function PublicStorefront() {
               <dd dir={String(row.value ?? '').startsWith('http') ? 'ltr' : undefined}>{textOf(row.value_label ?? row.value, locale) || '—'}</dd>
             </React.Fragment>)}</dl>
           </section>)}
+          {(detail.registration_no || detail.warnings || detail.device_class || detail.udi_di || (detail.documents || []).length > 0)
+            && <section className="ps-detail-section ps-compliance" aria-label={locale === 'en' ? 'Regulatory information' : 'معلومات تنظيمية'}>
+            <h3>{locale === 'en' ? 'Regulatory information' : 'المعلومات التنظيمية'}</h3>
+            <dl>
+              {detail.registration_no && <React.Fragment>
+                <dt>{locale === 'en' ? 'Registration' : 'رقم التسجيل'}</dt>
+                <dd dir="ltr">{textOf(detail.registration_no, locale)}</dd>
+              </React.Fragment>}
+              {detail.device_class && <React.Fragment>
+                <dt>{locale === 'en' ? 'Device class' : 'فئة الجهاز'}</dt>
+                <dd>{textOf(detail.device_class, locale)}</dd>
+              </React.Fragment>}
+              {detail.udi_di && <React.Fragment>
+                <dt>{locale === 'en' ? 'UDI-DI' : 'معرّف الجهاز'}</dt>
+                <dd dir="ltr">{textOf(detail.udi_di, locale)}</dd>
+              </React.Fragment>}
+            </dl>
+            {detail.warnings && <p className="ps-warning"><b>{locale === 'en' ? 'Warnings' : 'تحذيرات'}:</b> {textOf(detail.warnings, locale)}</p>}
+            {(detail.documents || []).length > 0 && <ul className="ps-documents">
+              {(detail.documents || []).map((doc: AnyRecord, index: number) => {
+                const href = safeDocumentHref(doc.url);
+                if (!href) return null;
+                return <li key={`${doc.doc_type}-${doc.language}-${doc.version}-${index}`}>
+                  <a href={href} target="_blank" rel="noopener noreferrer">
+                    {textOf(doc.title, locale) || String(doc.doc_type || '').toUpperCase()} · {textOf(doc.language, locale)} · v{textOf(doc.version, locale)}
+                  </a>
+                </li>;
+              })}
+            </ul>}
+          </section>}
           <section className="ps-detail-section ps-reviews" aria-label={locale === 'en' ? 'Customer reviews' : 'مراجعات العملاء'}>
             <h3>{locale === 'en' ? 'Customer reviews' : 'مراجعات العملاء'}</h3>
             <div className="ps-rating-summary">

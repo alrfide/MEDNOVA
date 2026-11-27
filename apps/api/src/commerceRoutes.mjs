@@ -77,9 +77,12 @@ export function registerCommerceRoutes({ app, query, withTransaction, auth, allo
   app.get('/api/store/reviews/summary', guarded(async (req, res) => {
     const raw = String(req.query.productIds || '').split(',').map((id) => id.trim()).filter(validId).slice(0, 50);
     if (!raw.length) return res.json({ items: [] });
+    // Keep card ratings consistent with the channel-scoped detail reviews.
+    const channel = String(req.query.channel || '').trim().slice(0, 40);
+    const channelClause = channel ? ' AND (channel_code IS NULL OR channel_code=$2)' : '';
     const rows = (await query(`SELECT product_id,count(*)::int AS count,COALESCE(avg(rating),0) AS average
-      FROM product_reviews WHERE status='published' AND product_id=ANY($1::uuid[])
-      GROUP BY product_id`, [raw])).rows;
+      FROM product_reviews WHERE status='published' AND product_id=ANY($1::uuid[])${channelClause}
+      GROUP BY product_id`, channel ? [raw, channel] : [raw])).rows;
     res.json({ items: rows.map((row) => ({ productId: row.product_id, count: Number(row.count), average: Number(row.average) })) });
   }));
 
