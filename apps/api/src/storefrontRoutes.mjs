@@ -3,6 +3,7 @@
 // exception is a time-limited preview token issued by an admin.
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
+import { publishedModules, draftModules } from './services/productContent.mjs';
 
 const uuid = z.string().uuid();
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -228,6 +229,23 @@ export function registerStorefrontRoutes({ app, query }) {
     const token = (await query('SELECT * FROM preview_tokens WHERE token=$1 AND revoked_at IS NULL AND expires_at>now()', [hash])).rows[0];
     if (!token) { noteFailedAttempt(key); return fail(res, 404, 'PREVIEW_EXPIRED'); }
     previewAttempts.delete(key);
+    // Product-content previews are the draft-only exception for rich modules.
+    // The product itself must still be publicly sellable and compliant.
+    if (token.product_id) {
+      const product = (await query(`${productSelect} WHERE p.id=$1 AND p.active=true AND p.status='active'
+        AND p.can_sell=true AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)`,
+      [token.product_id])).rows[0];
+      if (!product) return fail(res, 404, 'PRODUCT_NOT_AVAILABLE');
+      const modules = await draftModules(query, token.product_id);
+      const previewChannel = await channelFor(req);
+      return res.json({
+        preview: true, productId: product.id, contentModules: modules,
+        page: { page_id: null, code: product.sku, slug: '', title: product.name, title_en: product.name_en || '',
+          page_type: 'product', seo: {}, version: null, published_at: null },
+        blocks: [], menus: [], expiresAt: token.expires_at,
+        channel: publicChannel(previewChannel),
+      });
+    }
     const page = (await query('SELECT * FROM store_pages WHERE id=$1', [token.page_id])).rows[0];
     if (!page) return fail(res, 404, 'PAGE_NOT_FOUND');
     const [blocks, menus, channel] = await Promise.all([
@@ -287,7 +305,10 @@ export function registerStorefrontRoutes({ app, query }) {
         AND (effective_from IS NULL OR effective_from <= CURRENT_DATE)
         AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)
       ORDER BY doc_type,language,version DESC LIMIT 50`, [req.params.id])).rows;
+    // Rich content is served from published snapshots only; the channel may
+    // override a general module with the same code.
+    const contentModules = await publishedModules(query, req.params.id, channel?.id);
     const [item] = await applyChannelPrices(channel, [row]);
-    res.json({ item: { ...item, display, customAttributes, documents }, channel: publicChannel(channel) });
+    res.json({ item: { ...item, display, customAttributes, documents, contentModules }, channel: publicChannel(channel) });
   }));
 }

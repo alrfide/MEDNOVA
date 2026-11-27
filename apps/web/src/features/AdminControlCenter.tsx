@@ -5,6 +5,7 @@ import {
   Send, Settings2, ShieldCheck, SlidersHorizontal, Star, Store, Trash2, Webhook, X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
+import ProductContentWorkspace from './ProductContentWorkspace';
 import './controlCenter.css';
 
 type Notify = (message: string) => void;
@@ -41,6 +42,7 @@ const moduleGroups: { group: string; items: { key: string; label: string; icon: 
     { key: 'menus', label: 'قوائم التنقل', icon: <Menu size={15} /> },
     { key: 'collections', label: 'مجموعات العرض', icon: <Layers size={15} /> },
     { key: 'media', label: 'مكتبة الوسائط', icon: <Image size={15} /> },
+    { key: 'product-content', label: 'محتوى المنتج المتقدم', icon: <Layers size={15} /> },
   ] },
   { group: 'البيانات والعرض', items: [
     { key: 'display', label: 'إعدادات العرض', icon: <SlidersHorizontal size={15} /> },
@@ -893,6 +895,7 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
           </tbody></table></div>
         </>}
 
+        {module === 'product-content' && <ProductContentWorkspace notify={notify} />}
         {specs[module] && <CrudPanel key={module} spec={specs[module]} notify={notify} reloadKey={reloadKey} />}
       </div>
     </div>

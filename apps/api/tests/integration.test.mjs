@@ -625,6 +625,168 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.equal(visibleAgain.status, 200);
     });
 
+    await t.test('product rich content is draft-safe, published-only and telemetry is anonymous', async () => {
+      const unit = (await db.query('SELECT id FROM units WHERE active=true ORDER BY code LIMIT 1')).rows[0];
+      assert.ok(unit, 'no active unit available for product creation');
+      const created = await call('/api/db/products/full', {
+        method: 'POST', session: admin,
+        body: { sku: `CONTENT-${suffix}`, name: `محتوى ${suffix}`, baseUnitId: unit.id, price: 12 },
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.data));
+      const productId = created.data.product.id;
+      await db.query("UPDATE product_prices SET valid_from='2020-01-01' WHERE product_id=$1", [productId]);
+      cleanup(async () => {
+        await db.query('DELETE FROM storefront_interactions WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM preview_tokens WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_content_modules WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_documents WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_prices WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_quantity_prices WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_units WHERE product_id=$1', [productId]);
+        await db.query('DELETE FROM product_variants WHERE product_id=$1', [productId]);
+        await db.query("DELETE FROM barcodes WHERE entity_type='product' AND entity_id=$1", [productId]);
+        await db.query('DELETE FROM products WHERE id=$1', [productId]);
+      });
+
+      const code = `BODY_${suffix}`;
+      const marker = `DRAFT_BODY_${suffix}`;
+      const edited = `EDITED_BODY_${suffix}`;
+      const module = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'rich_text', code, title: 'تعليمات الاستخدام', config: { body: marker }, sortOrder: 1 },
+      });
+      assert.equal(module.status, 201, JSON.stringify(module.data));
+      const moduleId = module.data.item.id;
+      const beforePublish = await call(`/api/store/products/${productId}`);
+      assert.equal(beforePublish.status, 200, JSON.stringify(beforePublish.data));
+      assert.equal(beforePublish.data.item.contentModules.length, 0, 'draft content leaked publicly');
+
+      const published = await call(`/api/admin/product-content/${moduleId}/publish`, { method: 'POST', session: admin, body: {} });
+      assert.equal(published.status, 200, JSON.stringify(published.data));
+      const afterPublish = await call(`/api/store/products/${productId}`);
+      const bodyModule = afterPublish.data.item.contentModules.find((entry) => entry.code === code);
+      assert.ok(bodyModule, 'published module missing from public detail');
+      assert.equal(bodyModule.config.body, marker);
+      assert.equal(bodyModule.publishedVersion, 1);
+
+      // Editing a draft must not change the immutable published snapshot.
+      const patched = await call(`/api/admin/product-content/${moduleId}`, {
+        method: 'PATCH', session: admin, body: { config: { body: edited } },
+      });
+      assert.equal(patched.status, 200, JSON.stringify(patched.data));
+      const snapshot = await call(`/api/store/products/${productId}`);
+      assert.equal(snapshot.data.item.contentModules.find((entry) => entry.code === code).config.body, marker);
+
+      const draftPreview = await call(`/api/admin/product-content/${moduleId}/preview`, { method: 'POST', session: admin, body: {} });
+      assert.equal(draftPreview.status, 201, JSON.stringify(draftPreview.data));
+      const tokenRow = await db.query('SELECT token,product_id FROM preview_tokens WHERE token=$1', [hashToken(draftPreview.data.token)]);
+      assert.equal(tokenRow.rowCount, 1, 'raw product preview token was persisted instead of its hash');
+      assert.equal(tokenRow.rows[0].token, hashToken(draftPreview.data.token));
+      assert.equal(tokenRow.rows[0].product_id, productId);
+      const previewHeaders = { 'X-Test-Client': `content-${suffix.toLowerCase()}` };
+      const preview = await call(`/api/store/preview/${draftPreview.data.token}`, { headers: previewHeaders });
+      assert.equal(preview.status, 200, JSON.stringify(preview.data));
+      assert.equal(preview.data.preview, true);
+      assert.equal(preview.data.productId, productId);
+      assert.ok(preview.data.contentModules.some((entry) => entry.config.body === edited), 'preview hid the draft edit');
+      assert.equal((preview.data.blocks || []).length, 0, 'content modules leaked into the generic page renderer');
+
+      const republished = await call(`/api/admin/product-content/${moduleId}/publish`, { method: 'POST', session: admin, body: {} });
+      assert.equal(republished.status, 200);
+      assert.equal(republished.data.item.published_version, 2);
+      const revoked = await call(`/api/store/preview/${draftPreview.data.token}`, { headers: previewHeaders });
+      assert.equal(revoked.status, 404, 'preview survived product content publication');
+      const updatedPublic = await call(`/api/store/products/${productId}`);
+      assert.equal(updatedPublic.data.item.contentModules.find((entry) => entry.code === code).config.body, edited);
+
+      const badVideo = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'video', code: `BADVIDEO_${suffix}`, config: { provider: 'youtube', videoId: 'javascript:alert(1)' } },
+      });
+      assert.equal(badVideo.status, 400);
+      assert.equal(badVideo.data.error, 'INVALID_VIDEO_REFERENCE');
+      const badGuide = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'guide', code: `BADGUIDE_${suffix}`, config: { documentId: randomUUID() } },
+      });
+      assert.equal(badGuide.status, 400);
+      assert.equal(badGuide.data.error, 'INVALID_GUIDE_DOCUMENT');
+
+      const video = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'video', code: `VIDEO_${suffix}`, config: { provider: 'youtube', videoId: 'dQw4w9WgXcQ' } },
+      });
+      assert.equal(video.status, 201, JSON.stringify(video.data));
+      const videoPublish = await call(`/api/admin/product-content/${video.data.item.id}/publish`, { method: 'POST', session: admin, body: {} });
+      assert.equal(videoPublish.status, 200);
+      const document = await call(`/api/admin/compliance/products/${productId}/documents`, {
+        method: 'POST', session: admin,
+        body: { docType: 'ifu', language: 'ar', version: '1', title: 'دليل الاستخدام', url: 'https://example.org/guide.pdf' },
+      });
+      assert.equal(document.status, 201, JSON.stringify(document.data));
+      const approved = await call(`/api/admin/compliance/documents/${document.data.item.id}`, {
+        method: 'PATCH', session: admin,
+        body: { approvalStatus: 'approved', publicVisible: true },
+      });
+      assert.equal(approved.status, 200, JSON.stringify(approved.data));
+      const guide = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'guide', code: `GUIDE_${suffix}`, config: { documentId: document.data.item.id, label: 'الدليل' } },
+      });
+      assert.equal(guide.status, 201, JSON.stringify(guide.data));
+      const guidePublish = await call(`/api/admin/product-content/${guide.data.item.id}/publish`, { method: 'POST', session: admin, body: {} });
+      assert.equal(guidePublish.status, 200, JSON.stringify(guidePublish.data));
+      const withEmbed = await call(`/api/store/products/${productId}`);
+      const videoModule = withEmbed.data.item.contentModules.find((entry) => entry.code === `VIDEO_${suffix}`);
+      assert.equal(videoModule.config.embedUrl, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+      const guideModule = withEmbed.data.item.contentModules.find((entry) => entry.code === `GUIDE_${suffix}`);
+      assert.equal(guideModule.config.href, 'https://example.org/guide.pdf');
+
+      const channelCode = `CONTENTEN_${suffix}`;
+      const channel = await call('/api/admin/channels', {
+        method: 'POST', session: admin,
+        body: { code: channelCode, name: `Content EN ${suffix}`, locale: 'en', active: true },
+      });
+      assert.equal(channel.status, 201, JSON.stringify(channel.data));
+      cleanup(() => call(`/api/admin/channels/${channel.data.item.id}`, { method: 'DELETE', session: admin }));
+      const overrideCode = `CHANNEL_${suffix}`;
+      const override = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'rich_text', code, channelId: channel.data.item.id, config: { body: overrideCode } },
+      });
+      assert.equal(override.status, 201, JSON.stringify(override.data));
+      const overridePublish = await call(`/api/admin/product-content/${override.data.item.id}/publish`, { method: 'POST', session: admin, body: {} });
+      assert.equal(overridePublish.status, 200);
+      const channelDetail = await call(`/api/store/products/${productId}?channel=${channelCode}`);
+      assert.equal(channelDetail.status, 200);
+      assert.equal(channelDetail.data.item.contentModules.find((entry) => entry.code === code).config.body, overrideCode);
+      const generalDetail = await call(`/api/store/products/${productId}`);
+      assert.equal(generalDetail.data.item.contentModules.find((entry) => entry.code === code).config.body, edited);
+
+      // Telemetry is the only anonymous POST: bounded tokens, no identity.
+      const event = await call('/api/store/telemetry', {
+        method: 'POST', body: { eventType: 'product_view', productId, channelCode: 'WEB' },
+      });
+      assert.equal(event.status, 201, JSON.stringify(event.data));
+      const moduleEvent = await call('/api/store/telemetry', {
+        method: 'POST', body: { eventType: 'module_click', productId, moduleId, channelCode: 'WEB', target: 'module' },
+      });
+      assert.equal(moduleEvent.status, 201, JSON.stringify(moduleEvent.data));
+      const invalidTarget = await call('/api/store/telemetry', {
+        method: 'POST', body: { eventType: 'video_play', productId, channelCode: 'WEB', target: 'https://evil.example/x' },
+      });
+      assert.equal(invalidTarget.status, 400);
+      const columns = await db.query("SELECT column_name FROM information_schema.columns WHERE table_name='storefront_interactions'");
+      const columnNames = columns.rows.map((row) => row.column_name);
+      assert.ok(!columnNames.includes('ip') && !columnNames.includes('user_id') && !columnNames.includes('payload'), 'telemetry persisted identity or free-form data');
+      const buyerAggregate = await call(`/api/admin/storefront-interactions?productId=${productId}`, { session: buyer });
+      assert.equal(buyerAggregate.status, 403, 'buyer could read interaction aggregates');
+      const adminAggregate = await call(`/api/admin/storefront-interactions?productId=${productId}`, { session: admin });
+      assert.equal(adminAggregate.status, 200, JSON.stringify(adminAggregate.data));
+      assert.ok(adminAggregate.data.total >= 2);
+      assert.ok(adminAggregate.data.summary.some((row) => row.event_type === 'product_view'));
+    });
+
     await t.test('invalid preview tokens are rate limited per caller', async () => {
       const headers = { 'X-Test-Client': `limit-${suffix.toLowerCase()}` };
       let last;

@@ -168,6 +168,13 @@ function safeDocumentHref(value: any): string {
   return /^https?:\/\/[^\s<>"']+$/i.test(url) || url.startsWith('/') ? url : '';
 }
 
+// Video embeds are only ever built server-side from a provider + id. Recheck
+// the exact origin/path here so tampered payloads can never create a frame.
+function safeVideoEmbed(value: any): string {
+  const url = textOf(value, 'ar').trim();
+  return /^https:\/\/(www\.youtube-nocookie\.com\/embed\/[A-Za-z0-9_-]{6,20}|player\.vimeo\.com\/video\/\d{1,12})$/.test(url) ? url : '';
+}
+
 // Published review counts for product cards. Read-only, bounded to 50 ids per
 // request, and channel-scoped like the per-product review list.
 function useReviewSummaries(items: AnyRecord[], channelCode: string): Record<string, AnyRecord> {
@@ -354,6 +361,24 @@ export default function PublicStorefront() {
   const deliveryText = configText(channel.settings, locale, ['delivery_estimate', 'deliveryText', 'delivery'])
     || textOf(settings.delivery_estimate ?? settings.deliveryText, locale);
 
+  // Published modules arrive on the product detail; draft modules only arrive
+  // through an admin-issued preview token. Raw page blocks never qualify.
+  const contentModules = useMemo(() => {
+    const raw = detail?.contentModules ?? pageData?.contentModules;
+    return (Array.isArray(raw) ? raw : []).filter((module: AnyRecord) => module
+      && typeof module.moduleType === 'string' && module.config && typeof module.config === 'object');
+  }, [detail, pageData]);
+
+  // Anonymous, bounded interaction counters. No identity, IP, URL or free-form
+  // data leaves the browser; preview drafts are never counted.
+  const reportInteraction = useCallback((eventType: string, productId: string, module?: AnyRecord, target?: string) => {
+    if (!productId || route.kind === 'preview') return;
+    const body: AnyRecord = {eventType, productId, channelCode};
+    if (module?.id) body.moduleId = String(module.id);
+    if (target) body.target = target;
+    void apiRequest('/api/store/telemetry', {method: 'POST', body}).catch(() => {});
+  }, [channelCode, route.kind]);
+
   useEffect(() => {
     const onPop = () => setRoute(parseRoute());
     window.addEventListener('popstate', onPop);
@@ -533,6 +558,7 @@ export default function PublicStorefront() {
         if (!alive) return;
         const item = data.item || data;
         setDetail(item);
+        reportInteraction('product_view', String(item.id || ''));
         setRecent((current) => rememberViewed(current, {
           productId: String(item.id ?? ''),
           sku: textOf(item.sku, locale),
@@ -546,7 +572,7 @@ export default function PublicStorefront() {
       })
       .catch(() => { if (alive) setDetailError(locale === 'en' ? 'Product details are not available.' : 'تعذر تحميل تفاصيل المنتج.'); });
     return () => { alive = false; };
-  }, [detailId, channelCode, locale]);
+  }, [detailId, channelCode, locale, reportInteraction]);
 
   useEffect(() => {
     setRelated([]);
@@ -847,9 +873,64 @@ export default function PublicStorefront() {
   };
 
   const blocks = (Array.isArray(pageData?.blocks) ? pageData.blocks : [])
-    .filter((block: AnyRecord) => block && block.visible !== false)
+    .filter((block: AnyRecord) => block && block.visible !== false && !block.moduleType)
     .slice()
     .sort((a: AnyRecord, b: AnyRecord) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
+
+  // A+ modules render as plain React nodes: no raw HTML injection, no
+  // client-supplied iframe/src, and each interactive event is anonymous.
+  const renderContentModule = (module: AnyRecord) => {
+    const type = String(module.moduleType || '');
+    const cfg = asObject(module.config);
+    const key = String(module.id || module.code || type);
+    const title = locale === 'en' && textOf(module.titleEn, 'en') ? textOf(module.titleEn, 'en') : textOf(module.title, locale);
+    const heading = title ? <h4>{title}</h4> : null;
+    const productId = String(detail?.id || pageData?.productId || '');
+    const section = (children: React.ReactNode, className = '') => <section key={key} className={`ps-detail-section ps-content-module ${className}`}
+      data-module-type={type} onClick={() => reportInteraction('module_click', productId, module, 'module')}>
+      {heading}{children}
+    </section>;
+    if (type === 'rich_text' || type === 'safety') {
+      const body = textOf(cfg.body ?? cfg.text, locale);
+      return section(body.split(/\n+/).filter(Boolean).map((paragraph) => <p key={paragraph.slice(0, 30)}>{paragraph}</p>),
+        type === 'safety' ? 'ps-content-safety' : '');
+    }
+    if (type === 'feature_grid') {
+      const items = Array.isArray(cfg.items) ? cfg.items : [];
+      return section(<div className="ps-content-features">{items.map((item: AnyRecord, index: number) => {
+        const feature = asObject(item);
+        const label = textOf(feature.label ?? feature.title, locale);
+        const value = textOf(feature.value ?? feature.text, locale);
+        return (label || value) ? <div key={index}><b>{label}</b><span>{value}</span></div> : null;
+      })}</div>);
+    }
+    if (type === 'image') {
+      const src = safeDocumentHref(cfg.src ?? cfg.url);
+      if (!src) return null;
+      return section(<img className="ps-content-image" src={src} alt={textOf(cfg.alt, locale)} loading="lazy"/>);
+    }
+    if (type === 'video') {
+      const embed = safeVideoEmbed(cfg.embedUrl);
+      if (!embed) return null;
+      return section(<div className="ps-video-wrap" onClick={(event) => {
+        event.stopPropagation();
+        reportInteraction('video_play', productId, module, 'video');
+      }}>
+        <iframe src={embed} title={title || textOf(cfg.title, locale) || (locale === 'en' ? 'Product video' : 'فيديو المنتج')}
+          loading="lazy" allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowFullScreen
+          referrerPolicy="strict-origin-when-cross-origin"/>
+      </div>);
+    }
+    if (type === 'guide') {
+      const href = safeDocumentHref(cfg.href);
+      if (!href) return null;
+      return section(<a className="ps-content-guide" href={href} target="_blank" rel="noopener noreferrer"
+        onClick={() => reportInteraction('guide_open', productId, module, 'guide')}>
+        {textOf(cfg.label, locale) || (locale === 'en' ? 'Open guide' : 'فتح الدليل')}
+      </a>);
+    }
+    return null;
+  };
 
   const displayGroups = useMemo(() => {
     const groups: Record<string, AnyRecord[]> = {};
@@ -1024,6 +1105,10 @@ export default function PublicStorefront() {
 
     <main className="ps-main" id="ps-main">
       {blocks.length > 0 && <div className="ps-blocks">{blocks.map(renderBlock)}</div>}
+      {route.kind === 'preview' && pageData?.productId && !detailId && contentModules.length > 0
+        && <div className="ps-blocks ps-content-modules" aria-label={locale === 'en' ? 'Draft product content' : 'محتوى المنتج المسود'}>
+          {contentModules.map(renderContentModule)}
+        </div>}
       {!loadingPage && blocks.length === 0 && <section className="ps-intro">
         <h1>{pageData?.page ? (locale === 'en' && textOf(pageData.page.title_en, 'en') ? textOf(pageData.page.title_en, 'en') : textOf(pageData.page.title, locale)) : (locale === 'en' ? 'Medical supplies catalog' : 'كتالوج المستلزمات الطبية')}</h1>
         <p>{locale === 'en' ? 'Browse available products. Sign in to place your order.' : 'تصفح المنتجات المتاحة، ثم سجّل الدخول لإتمام طلبك.'}</p>
@@ -1226,6 +1311,9 @@ export default function PublicStorefront() {
               })}
             </ul>}
           </section>}
+          {contentModules.length > 0 && <div className="ps-content-modules" aria-label={locale === 'en' ? 'Product information' : 'معلومات المنتج'}>
+            {contentModules.map(renderContentModule)}
+          </div>}
           <section className="ps-detail-section ps-reviews" aria-label={locale === 'en' ? 'Customer reviews' : 'مراجعات العملاء'}>
             <h3>{locale === 'en' ? 'Customer reviews' : 'مراجعات العملاء'}</h3>
             <div className="ps-rating-summary">

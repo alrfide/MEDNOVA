@@ -24,6 +24,7 @@ import { registerCommerceRoutes } from './commerceRoutes.mjs';
 import { registerSeoRoutes } from './seoRoutes.mjs';
 import { registerProductEnrichmentRoutes } from './productEnrichmentRoutes.mjs';
 import { registerComplianceRoutes } from './complianceRoutes.mjs';
+import { registerProductContentRoutes } from './productContentRoutes.mjs';
 import { assertProductsCompliant } from './services/complianceGate.mjs';
 import { observeRequest, metricsData, metricsText } from './observability.mjs';
 import { startWebhookWorker, processWebhookJobs } from './services/webhookWorker.mjs';
@@ -51,7 +52,9 @@ function parseCookies(header:string=''){const out:Record<string,string>={};for(c
 const SESSION_COOKIE='mednova_session';const CSRF_COOKIE='mednova_csrf';
 function setSessionCookies(res:any,token:string){const csrf=randomUUID().replace(/-/g,'');const secure=production?'; Secure':'';res.setHeader('Set-Cookie',[`${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800${secure}`,`${CSRF_COOKIE}=${csrf}; Path=/; SameSite=Lax; Max-Age=28800${secure}`]);}
 function clearSessionCookies(res:any){const secure=production?'; Secure':'';res.setHeader('Set-Cookie',[`${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,`${CSRF_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0${secure}`]);}
-function csrfGuard(req:any,res:any,next:any){if(req.path==='/auth/login'||req.path==='/auth/demo-login'||req.path==='/auth/password-reset/request'||req.path==='/auth/password-reset/confirm'||req.path==='/api/webhooks/stripe'||req.path.startsWith('/api/demo/'))return next();const safe=['GET','HEAD','OPTIONS'].includes(req.method);if(safe)return next();const cookies=parseCookies(req.headers.cookie);const cookie=cookies[CSRF_COOKIE]||'';const header=String(req.headers['x-csrf-token']||'');if(!cookie||!header||cookie.length!==header.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(header)))return res.status(403).json({error:'CSRF_VALIDATION_FAILED'});next();}
+// Telemetry is anonymous by design: no session cookie and no business write.
+// It is still strictly validated, rate limited and never carries identity.
+function csrfGuard(req:any,res:any,next:any){if(req.path==='/auth/login'||req.path==='/auth/demo-login'||req.path==='/auth/password-reset/request'||req.path==='/auth/password-reset/confirm'||req.path==='/api/webhooks/stripe'||req.path==='/api/store/telemetry'||req.path.startsWith('/api/demo/'))return next();const safe=['GET','HEAD','OPTIONS'].includes(req.method);if(safe)return next();const cookies=parseCookies(req.headers.cookie);const cookie=cookies[CSRF_COOKIE]||'';const header=String(req.headers['x-csrf-token']||'');if(!cookie||!header||cookie.length!==header.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(header)))return res.status(403).json({error:'CSRF_VALIDATION_FAILED'});next();}
 app.use(csrfGuard);
 async function auth(req:any,res:any,next:any){
  const cookies=parseCookies(req.headers.cookie); const token=cookies[SESSION_COOKIE]||'';
@@ -356,6 +359,7 @@ registerCommerceRoutes({app,query,withTransaction,auth,allow});
 registerSeoRoutes({app,query});
 registerProductEnrichmentRoutes({app,auth,allow,query,withTransaction});
 registerComplianceRoutes({app,auth,allow,query,withTransaction});
+registerProductContentRoutes({app,auth,allow,query});
 const port=Number(process.env.PORT||4100);
 async function start(){
  if(production&&(!JWT_SECRET||JWT_SECRET.length<32||JWT_SECRET.startsWith('CHANGE_ME'))){console.error('Production startup blocked: JWT_SECRET must be at least 32 characters.');process.exit(1);}
