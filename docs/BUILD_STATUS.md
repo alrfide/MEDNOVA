@@ -1,0 +1,26 @@
+# MEDNOVA Build Status
+
+- Milestone 01: initial independent scaffold.
+- Milestone 02: workspace foundation and SQL schema draft.
+- Milestone 03: buyer cart/order LocalStorage demo.
+- Milestone 04: PWA setup foundation.
+- Milestone 05: local demo stock movements (receipt/issue/transfer).
+- Milestone 06: local demo purchasing receipt linked to stock.
+- Milestone 07: local demo sales order approval, preparation, dispatch, delivery/cancellation flow linked to inventory.
+
+## Verification note
+No dependency install/build has succeeded in this environment yet. A TypeScript check was attempted; it stopped on missing React, React DOM, and lucide-react packages/types. No parser/syntax diagnostics were emitted for the source, but this is not a successful app build. All operations above remain browser-local demo functionality and are not production-ready.
+
+## Milestone 08 update (2026-11-22)
+- Added a local-demo finance workspace for invoices, customer collections, and supplier payments.
+- Invoice creation is gated to dispatched/delivered demo orders and duplicates are prevented.
+- Collection and supplier-payment validations prevent entering amounts above the outstanding balance.
+- Persisted finance demo records in LocalStorage.
+- TSX syntax transpilation check passed (0 diagnostics); full dependency build remains unverified due npm install timeout.
+
+## Integration readiness execution (2026-11-22)
+- Full regression run: 240 passed, 0 failed, 0 skipped (`npm test`).
+- `npm run build` attempted; web build is blocked because `vite` is missing.
+- `npm install` timed out; `npm install --offline` failed because dependencies are not cached.
+- PostgreSQL and Docker executables are not available in this environment; live migrations and container runtime are not verified.
+- Detailed checklist and execution order: `docs/INTEGRATION_READINESS_EXECUTION.md`.

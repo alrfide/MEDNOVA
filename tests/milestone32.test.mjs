@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';
+const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));const api=path.join(root,'apps/api/src');
+test('milestone 32 service layer stays independent from express and SQL',()=>{const s=fs.readFileSync(path.join(api,'services/businessServices.mjs'),'utf8');assert.match(s,/class ProductService/);assert.match(s,/class WarehouseService/);assert.match(s,/class SupplierService/);assert.match(s,/class OrderService/);assert.match(s,/class InvoiceService/);assert.match(s,/class InventoryService/);assert.doesNotMatch(s,/express|SELECT\s+|INSERT\s+INTO/i);});
+test('controllers delegate to service objects',()=>{const c=fs.readFileSync(path.join(api,'controllers/serviceControllers.mjs'),'utf8');assert.match(c,/service\.list/);assert.match(c,/service\.create/);});
+test('milestone 32 documentation records scope and limitations',()=>{const d=fs.readFileSync(path.join(root,'docs/MILESTONE_32.md'),'utf8');assert.match(d,/Scope \/ limitations/);assert.match(d,/does not yet migrate every API endpoint/);});

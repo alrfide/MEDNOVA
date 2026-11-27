@@ -1,0 +1,13 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {validateBatch,batchStock,expiryReport,allocateFEFO,applyBatchIssue,traceBatch,recallBatch,returnToBatch,inventoryHealth} from '../apps/web/src/domain/pharmaInventory.mjs';
+const seed=[{id:'b1',productId:'p',batchNo:'A',receivedDate:'2026-01-01',expiryDate:'2026-12-01',remaining:5,status:'active'},{id:'b2',productId:'p',batchNo:'B',receivedDate:'2026-02-01',expiryDate:'2027-01-01',remaining:8,status:'active'},{id:'b3',productId:'p',batchNo:'C',receivedDate:'2026-01-01',expiryDate:'2026-10-01',remaining:3,status:'active'}];
+test('batch validation and duplicate check',()=>{assert.equal(validateBatch({batchNo:'x',productId:'p',receivedDate:'2026-01-01',expiryDate:'2027-01-01',quantity:4},[]).valid,true);assert.equal(validateBatch({batchNo:'A',productId:'p',receivedDate:'2026-01-01',expiryDate:'2027-01-01',quantity:4},seed).valid,false)});
+test('stock excludes recalled batches',()=>{assert.equal(batchStock([...seed,{...seed[1],id:'b4',status:'recalled'}],'p'),16)});
+test('expiry report sorts earliest and shows day count',()=>{const r=expiryReport(seed,new Date('2026-09-01T00:00:00Z'),120);assert.equal(r[0].batchNo,'C');assert.equal(r[0].daysToExpiry,30)});
+test('FEFO chooses earliest valid expiry and skips expired',()=>{const a=allocateFEFO(seed,'p',7,new Date('2026-11-01T00:00:00Z'));assert.equal(a.valid,true);assert.deepEqual(a.allocations.map(x=>x.batchNo),['A','B']);assert.deepEqual(a.allocations.map(x=>x.quantity),[5,2])});
+test('FEFO rejects insufficient valid stock',()=>{assert.equal(allocateFEFO(seed,'p',20,new Date('2026-11-01T00:00:00Z')).valid,false)});
+test('issue reduces allocated batch quantities only',()=>{const a=allocateFEFO(seed,'p',6,new Date('2026-11-01T00:00:00Z'));const n=applyBatchIssue(seed,a.allocations);assert.equal(n[0].remaining,0);assert.equal(n[1].remaining,7);assert.equal(n[2].remaining,3)});
+test('batch trace finds associated transactions',()=>{const tr=traceBatch(seed,[{id:'s1',allocations:[{batchId:'b1',batchNo:'A'}]},{id:'s2',allocations:[{batchId:'b2'}]}],'A');assert.equal(tr.found,true);assert.equal(tr.transactions.length,1)});
+test('recall marks batch unavailable',()=>{const r=recallBatch(seed,'B','سبب الجودة');assert.equal(r.found,true);assert.equal(r.batches[1].status,'recalled');assert.equal(r.batches[1].remaining,0)});
+test('returns validate and add to active batch',()=>{assert.equal(returnToBatch(seed,'b1',2).batches[0].remaining,7);assert.equal(returnToBatch(seed,'b1',-1).valid,false)});
+test('health dashboard counters',()=>{const h=inventoryHealth(seed,new Date('2026-11-01T00:00:00Z'));assert.equal(h.totalBatches,3);assert.equal(h.expiredBatches,1);assert.equal(h.stockUnits,16)});

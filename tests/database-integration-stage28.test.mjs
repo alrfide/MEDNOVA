@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+const root=path.resolve(process.cwd());
+const schema=fs.readFileSync(path.join(root,'apps/api/migrations/001_initial.sql'),'utf8');
+const api=fs.readFileSync(path.join(root,'apps/api/src/index.ts'),'utf8');
+const pool=fs.readFileSync(path.join(root,'apps/api/src/db/pool.ts'),'utf8');
+const repo=fs.readFileSync(path.join(root,'apps/api/src/db/repositories.ts'),'utf8');
+test('stage 28 includes postgres pool and parameterized queries',()=>{assert.match(pool,/new Pool/);assert.match(pool,/connectionTimeoutMillis/);assert.match(repo,/\$1/);assert.match(repo,/ILIKE/);});
+test('stage 28 schema migration contains core persisted entities',()=>{for(const table of ['app_users','organizations','warehouses','products','batches','stock_balances','purchase_orders','sales_orders','invoices','payments','warehouse_transfers','audit_events','auth_sessions','idempotency_keys'])assert.match(schema,new RegExp(`CREATE TABLE ${table}\\b`));});
+test('stage 28 API exposes DB health and guarded database endpoints',()=>{assert.match(api,/\/health/);assert.match(api,/\/api\/db\/products/);assert.match(api,/\/api\/db\/warehouses/);assert.match(api,/allow\('admin'\)/);assert.match(api,/DATABASE_NOT_CONFIGURED/);});
+test('stage 28 migrations are versioned and opt-in',()=>{const mig=fs.readFileSync(path.join(root,'apps/api/src/db/migrate.ts'),'utf8');assert.match(mig,/schema_migrations/);assert.match(api,/AUTO_MIGRATE/);assert.match(api,/ALLOW_API_MIGRATIONS/);});

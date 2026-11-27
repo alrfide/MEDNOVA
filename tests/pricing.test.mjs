@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validatePriceRule,resolvePrice} from '../apps/web/src/domain/pricing.mjs';
+const product={sku:'MD-2081',price:10};
+const rule={name:'سعر الجملة',sku:'MD-2081',tier:'جملة',minQty:10,price:8,discount:5,active:true};
+test('valid pricing rule normalizes values',()=>{const r=validatePriceRule({...rule,minQty:'10',price:'8',discount:'5'});assert.equal(r.valid,true);assert.equal(r.rule.minQty,10);assert.equal(r.rule.price,8)});
+test('invalid pricing values are rejected',()=>{const r=validatePriceRule({...rule,minQty:0,price:-1,discount:110,tier:'مجهول'});assert.equal(r.valid,false);assert.ok(r.errors.length>=4)});
+test('duplicate same SKU/tier/min quantity rule rejected',()=>{const r=validatePriceRule({...rule},[rule]);assert.ok(r.errors.includes('قاعدة سعر مماثلة موجودة مسبقًا'))});
+test('base price used when no matching tier rule',()=>{const r=resolvePrice(product,[rule],{tier:'عام',quantity:2});assert.equal(r.valid,true);assert.equal(r.finalUnitPrice,10);assert.equal(r.total,20)});
+test('bulk price and discount applied at threshold',()=>{const saved=validatePriceRule(rule).rule;const r=resolvePrice(product,[saved],{tier:'جملة',quantity:12});assert.equal(r.finalUnitPrice,7.6);assert.equal(r.total,91.2);assert.ok(r.ruleId)});
+test('quantity threshold selects most specific eligible rule',()=>{const rules=[{...rule,id:'a',minQty:10},{...rule,id:'b',minQty:20,price:7,discount:0}];const r=resolvePrice(product,rules,{tier:'جملة',quantity:24});assert.equal(r.unitPrice,7);assert.equal(r.total,168)});
+test('customer-specific rule applies only for matching customer',()=>{const customerRule={...rule,customerId:'C-1'};assert.equal(resolvePrice(product,[customerRule],{tier:'جملة',quantity:12,customerId:'C-2'}).unitPrice,10);assert.equal(resolvePrice(product,[customerRule],{tier:'جملة',quantity:12,customerId:'C-1'}).unitPrice,8)});
+test('customer-specific rule takes precedence over general rule at same threshold',()=>{const general={...rule,id:'g',customerId:null};const specific={...rule,id:'s',customerId:'C-1',price:6,discount:0};const r=resolvePrice(product,[general,specific],{tier:'جملة',quantity:12,customerId:'C-1'});assert.equal(r.ruleId,'s');assert.equal(r.finalUnitPrice,6)});
+test('invalid quantity and product price fail safely',()=>{assert.equal(resolvePrice(product,[rule],{tier:'جملة',quantity:0}).valid,false);assert.equal(resolvePrice({...product,price:-2}).valid,false)});

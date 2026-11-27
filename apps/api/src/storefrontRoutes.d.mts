@@ -1,0 +1,1 @@
+export function registerStorefrontRoutes(deps: { app: any; query: any }): void;

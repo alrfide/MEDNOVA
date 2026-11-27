@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {DEFAULT_CHART,validateJournalEntry,postJournalEntry,accountLedger,trialBalance,reverseJournalEntry} from '../apps/web/src/domain/accounting.mjs';
+const entry={id:'JE1',date:'2026-11-22',description:'تحصيل نقدي',lines:[{accountCode:'1000',debit:100,credit:0},{accountCode:'1100',debit:0,credit:100}]};
+test('default chart includes key accounts and unique codes',()=>{assert.ok(DEFAULT_CHART.length>=8);assert.equal(new Set(DEFAULT_CHART.map(a=>a.code)).size,DEFAULT_CHART.length)});
+test('balanced journal validates',()=>assert.equal(validateJournalEntry(entry).valid,true));
+test('rejects unbalanced journal',()=>assert.equal(validateJournalEntry({...entry,lines:[{accountCode:'1000',debit:90,credit:0},{accountCode:'1100',debit:0,credit:100}]}).reason,'unbalanced'));
+test('rejects unknown account and invalid line',()=>{assert.equal(validateJournalEntry({...entry,lines:[{accountCode:'X',debit:1,credit:0},{accountCode:'1000',debit:0,credit:1}]}).reason,'unknown_account');assert.equal(validateJournalEntry({...entry,lines:[{accountCode:'1000',debit:1,credit:1},{accountCode:'1100',debit:0,credit:0}]}).reason,'line_must_have_one_side')});
+test('posting marks entry posted and blocks duplicate ids',()=>{const p=postJournalEntry(entry);assert.equal(p.valid,true);assert.equal(p.entry.status,'posted');assert.equal(postJournalEntry(entry,[p.entry]).reason,'duplicate_entry_id')});
+test('ledger excludes drafts and computes normal debit balance',()=>{const posted=postJournalEntry(entry).entry;const ledger=accountLedger('1000',[posted,{...entry,id:'DRAFT',status:'draft'}]);assert.equal(ledger.debit,100);assert.equal(ledger.balance,100);assert.equal(ledger.rows.length,1)});
+test('trial balance is balanced for posted entries',()=>{const tb=trialBalance([postJournalEntry(entry).entry]);assert.equal(tb.balanced,true);assert.equal(tb.totalDebit,100);assert.equal(tb.totalCredit,100)});
+test('reversal draft swaps debit and credit',()=>{const posted=postJournalEntry(entry).entry;const rev=reverseJournalEntry(posted,{id:'REV1',date:'2026-11-23'});assert.equal(rev.valid,true);assert.deepEqual(rev.entry.lines[0],{accountCode:'1000',debit:0,credit:100,memo:'عكس: '});assert.equal(reverseJournalEntry(entry,{id:'REV',date:'2026-11-23'}).reason,'entry_not_posted')});
+test('empty trial balance reports balanced',()=>assert.equal(trialBalance([]).balanced,true));

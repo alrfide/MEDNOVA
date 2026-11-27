@@ -1,0 +1,21 @@
+[Unit]
+Description=MEDNOVA API (Node.js + PostgreSQL)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=mednova
+Group=mednova
+WorkingDirectory=/opt/mednova
+EnvironmentFile=/opt/mednova/.env.production
+Environment=NODE_ENV=production
+Environment=PORT=4100
+ExecStart=/usr/bin/node apps/api/dist/index.js
+Restart=always
+RestartSec=5
+# Keep the process from being killed on logout / terminal close.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
