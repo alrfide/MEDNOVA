@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {ChevronDown, MapPin, Package, Phone, Search, ShoppingCart, X} from 'lucide-react';
+import {ChevronDown, LayoutDashboard, MapPin, Package, Phone, Search, ShoppingCart, X} from 'lucide-react';
 import {apiRequest} from '../api/client.mjs';
 import {
   clampQuantity, loadGuestCart, saveGuestCart, addCartLine, updateCartQuantity, removeCartLine,
@@ -209,6 +209,9 @@ function ProductCollection({source, locale, currency, variant, cart, onOpen, onA
 }
 
 export default function PublicStorefront() {
+  // Cookie presence only selects the return link; no session request is made here.
+  // Guests keep the zero-session-probe storefront behaviour.
+  const signedIn = typeof document !== 'undefined' && document.cookie.split(';').some((part) => part.trim().startsWith('mednova_csrf='));
   const [route, setRoute] = useState<Route>(() => parseRoute());
   const [bootstrap, setBootstrap] = useState<any>(null);
   const [pageData, setPageData] = useState<any>(null);
@@ -590,7 +593,11 @@ export default function PublicStorefront() {
           <button type="button" className="ps-cart-btn" onClick={() => setCartOpen(true)} aria-label={`${locale === 'en' ? 'Cart' : 'السلة'} (${cartCount})`}>
             <ShoppingCart size={19}/><span>{cartCount}</span>
           </button>
-          <a className="ps-login" href="/">{locale === 'en' ? 'Sign in' : 'تسجيل الدخول'}</a>
+          {signedIn
+            ? <a className="ps-login ps-dashboard-link" href="/" title={locale === 'en' ? 'Back to your account dashboard' : 'العودة إلى لوحة حسابك'}>
+                <LayoutDashboard size={15}/>{locale === 'en' ? 'Dashboard' : 'لوحة الحساب'}
+              </a>
+            : <a className="ps-login" href="/">{locale === 'en' ? 'Sign in' : 'تسجيل الدخول'}</a>}
         </div>
       </div>
       <nav className="ps-nav" aria-label={locale === 'en' ? 'Main navigation' : 'التنقل الرئيسي'}>
