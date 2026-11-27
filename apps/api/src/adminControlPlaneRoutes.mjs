@@ -2,7 +2,7 @@
 // Channels, settings, pages/blocks/publishing, menus, collections, media,
 // profile display overrides, search facets, jobs, permissions and webhooks.
 import { z } from 'zod';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const uuid = z.string().uuid();
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -12,6 +12,8 @@ const parseJ = (value) => {
   if (typeof value === 'object') return value;
   try { return JSON.parse(value); } catch { return {}; }
 };
+// Preview links are bearer credentials: only the hash is persisted.
+const hashPreviewToken = (token) => createHash('sha256').update(String(token)).digest('hex');
 
 export function registerAdminControlPlaneRoutes({ app, auth, allow, query, withTransaction }) {
   const admin = [auth, allow('admin')];
@@ -118,7 +120,7 @@ export function registerAdminControlPlaneRoutes({ app, auth, allow, query, withT
   }));
 
   const settingSchema = z.object({
-    value: z.any(), label: z.string().max(160).optional(), groupName: z.string().max(60).optional(),
+    value: z.any().optional(), label: z.string().max(160).optional(), groupName: z.string().max(60).optional(),
     valueType: z.enum(['text', 'number', 'boolean', 'json', 'select', 'color', 'url']).optional(),
     description: z.string().max(500).nullable().optional(), options: z.array(z.any()).optional(),
     publicVisible: z.boolean().optional(),
@@ -302,6 +304,7 @@ export function registerAdminControlPlaneRoutes({ app, auth, allow, query, withT
     try {
       const referenced = await query("SELECT 1 FROM navigation_items WHERE link_type='page' AND link_value IN (SELECT code FROM store_pages WHERE id=$1) LIMIT 1", [req.params.id]);
       if (referenced.rowCount) return fail(res, 409, 'PAGE_IN_USE_BY_MENU');
+      await query('UPDATE preview_tokens SET revoked_at=now() WHERE page_id=$1 AND revoked_at IS NULL', [req.params.id]);
       const r = await query('DELETE FROM store_pages WHERE id=$1 RETURNING id', [req.params.id]);
       if (!r.rowCount) return fail(res, 404, 'PAGE_NOT_FOUND');
       await audit(req.user.sub, 'page_deleted', 'page', req.params.id, {});
@@ -400,6 +403,7 @@ export function registerAdminControlPlaneRoutes({ app, auth, allow, query, withT
           [page.id, version, j(snapshot), req.user.sub]);
         const updated = (await c.query("UPDATE store_pages SET status='published',published_version=$2,updated_by=$3,updated_at=now() WHERE id=$1 RETURNING *",
           [page.id, version, req.user.sub])).rows[0];
+        await c.query('UPDATE preview_tokens SET revoked_at=now() WHERE page_id=$1 AND revoked_at IS NULL', [page.id]);
         return { page: updated, version };
       });
       await audit(req.user.sub, 'page_published', 'page', req.params.id, { version: result.version });
@@ -412,6 +416,7 @@ export function registerAdminControlPlaneRoutes({ app, auth, allow, query, withT
     try {
       const item = (await query("UPDATE store_pages SET status='draft',updated_by=$2,updated_at=now() WHERE id=$1 RETURNING *", [req.params.id, req.user.sub])).rows[0];
       if (!item) return fail(res, 404, 'PAGE_NOT_FOUND');
+      await query('UPDATE preview_tokens SET revoked_at=now() WHERE page_id=$1 AND revoked_at IS NULL', [item.id]);
       await audit(req.user.sub, 'page_unpublished', 'page', item.id, {});
       res.json({ item });
     } catch { return fail(res, 500, 'PAGE_UNPUBLISH_FAILED'); }
@@ -444,8 +449,9 @@ export function registerAdminControlPlaneRoutes({ app, auth, allow, query, withT
       const page = (await query('SELECT id,channel_id FROM store_pages WHERE id=$1', [req.params.id])).rows[0];
       if (!page) return fail(res, 404, 'PAGE_NOT_FOUND');
       const token = randomBytes(24).toString('hex');
+      const hash = hashPreviewToken(token);
       await query("INSERT INTO preview_tokens(token,channel_id,page_id,created_by,expires_at) VALUES($1,$2,$3,$4,now()+interval '30 minutes')",
-        [token, page.channel_id, page.id, req.user.sub]);
+        [hash, page.channel_id, page.id, req.user.sub]);
       res.json({ token, url: `/store/preview/${token}`, expiresInMinutes: 30 });
     } catch { return fail(res, 500, 'PREVIEW_TOKEN_FAILED'); }
   }));

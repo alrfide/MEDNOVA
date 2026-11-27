@@ -11,19 +11,23 @@ import { productRepository, warehouseRepository, organizationRepository } from '
 import { financialReportsRepository } from './db/financialReports.js';
 import { executiveDashboardRepository } from './db/executiveDashboard.js';
 import { notificationRepository } from './db/notificationCenter.js';
+import { resolveSalePrice, bestOfferDiscount, defaultChannelPriceListId } from './services/pricingEngine.mjs';
 import { buildTrialBalance, buildProfitAndLoss, buildBalanceSheet, buildCashFlow, buildAging, buildInventoryReconciliation } from './services/financialReports.mjs';
 import { createRateLimiter, normalizeAllowedOrigins, isOriginAllowed, demoAuthEnabled, validateJwtClaims } from './security/hardening.mjs';
-import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { normalizeAuditFilters, safeAuditRow, auditRowsToCSV } from './services/auditReports.mjs';
 import { hashPassword, verifyPassword, hashSessionToken, loginAllowed, safeUser, validatePassword } from './security/userAuth.mjs';
 import { registerPhase1Routes } from './phase1Routes.mjs';
 import { registerAdminControlPlaneRoutes } from './adminControlPlaneRoutes.mjs';
 import { registerStorefrontRoutes } from './storefrontRoutes.mjs';
+import { observeRequest, metricsData, metricsText } from './observability.mjs';
+import { startWebhookWorker, processWebhookJobs } from './services/webhookWorker.mjs';
 const app=express();
 const production=process.env.NODE_ENV==='production';
 const allowedOrigins=normalizeAllowedOrigins(process.env.CORS_ORIGIN);
 app.disable('x-powered-by');
 app.use((req:any,res:any,next:any)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');res.setHeader('Cache-Control','no-store');res.setHeader('X-Request-Id',randomUUID());if(production)res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');next();});
+app.use(observeRequest);
 app.use(cors({origin:(origin:string|undefined,cb:(error:Error|null,allow?:boolean)=>void)=>cb(null,isOriginAllowed(origin,allowedOrigins,production)),credentials:true,methods:['GET','POST','PUT','PATCH','DELETE','OPTIONS'],allowedHeaders:['Content-Type','Idempotency-Key','X-CSRF-Token']}));
 app.use(express.json({limit:'8mb'}));
 const generalLimit=createRateLimiter({windowMs:60_000,max:Number(process.env.API_RATE_LIMIT||120)});
@@ -51,6 +55,9 @@ app.get('/health',async(_req,res)=>{
  let db='not_configured'; if(pool){try{await query('SELECT 1');db='connected';}catch{db='unavailable';}}
  res.status(db==='unavailable'?503:200).json({status:db==='unavailable'?'degraded':'ok',service:'mednova-api',version:'0.2.0',database:db});
 });
+app.get('/metrics',(_req,res)=>{res.type('text/plain; version=0.0.4').send(metricsText());});
+app.get('/api/observability',(_req,res)=>res.json(metricsData()));
+app.post('/api/admin/jobs/run',auth,allow('admin'),async(_req,res)=>{try{res.json(await processWebhookJobs({query}));}catch{res.status(500).json({error:'JOB_WORKER_FAILED'});}});
 app.post('/auth/demo-login',authThrottle,(req,res)=>{const schema=z.object({role:z.enum(roles)});const parsed=schema.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:'INVALID_ROLE'});if(!JWT_SECRET)return res.status(503).json({error:'JWT_SECRET_NOT_CONFIGURED'});const user=demoUsers.find(u=>u.role===parsed.data.role)!;const token=jwt.sign({sub:user.id,role:user.role},JWT_SECRET,{expiresIn:'2h',algorithm:'HS256',issuer:'mednova-api',audience:'mednova'});setSessionCookies(res,token);res.json({user:{id:user.id,name:user.name,role:user.role},demo:true});});
 
 app.post('/auth/login',authThrottle,async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});if(!JWT_SECRET)return res.status(503).json({error:'JWT_SECRET_NOT_CONFIGURED'});const schema=z.object({username:z.string().trim().min(1).max(100),password:z.string().min(1).max(128)});const parsed=schema.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:'INVALID_LOGIN_INPUT'});try{const found=await query('SELECT * FROM app_users WHERE username=$1',[parsed.data.username]);const user:any=found.rows[0];if(!user||!loginAllowed(user)||!(await verifyPassword(parsed.data.password,user.password_hash))){if(user){const failed=Number(user.failed_login_count||0)+1;const lock=failed>=5?new Date(Date.now()+15*60*1000):null;await query('UPDATE app_users SET failed_login_count=$2,locked_until=$3,updated_at=now() WHERE id=$1',[user.id,failed,lock]);await query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[user.id,'login_failed','user',user.id,{username:user.username}]);}return res.status(401).json({error:'INVALID_CREDENTIALS'});}await query('UPDATE app_users SET failed_login_count=0,locked_until=NULL,updated_at=now() WHERE id=$1',[user.id]);const sessionId=randomUUID(),expires=new Date(Date.now()+8*60*60*1000);const token=jwt.sign({sub:user.id,role:user.role,sid:sessionId},JWT_SECRET,{expiresIn:'8h',algorithm:'HS256',issuer:'mednova-api',audience:'mednova'});await query('INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,$4)',[sessionId,user.id,hashSessionToken(token),expires]);await query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[user.id,'login_success','user',user.id,{}]);setSessionCookies(res,token);res.json({user:safeUser(user),expiresAt:expires.toISOString()});}catch{res.status(500).json({error:'AUTH_OPERATION_FAILED'});}});
@@ -114,35 +121,8 @@ app.post('/api/db/purchase-orders',auth,allow('admin','buyer'),async(req:any,res
  }catch(e:any){if(orderErrors.has(e?.message))return res.status(400).json({error:e.message});if(e?.status)return res.status(e.status).json({error:e.message});if(e?.code==='23503')return res.status(400).json({error:'INVALID_ORDER_REFERENCE'});return res.status(500).json({error:'PURCHASE_ORDER_CREATE_FAILED'});}
 });
 
-// Stage 62: server pricing engine. Priority: org quantity price > quantity price > org price > base price; then the best active offer wins per line.
-async function resolveSalePrice(client:any, input:{productId:string,buyerId:string,quantity:number}){
-  const today=new Date().toISOString().slice(0,10);
-  // org-specific rows must win over generic ones regardless of union order: re-check explicitly
-  const orgQty=await client.query(`SELECT unit_price FROM product_quantity_prices WHERE product_id=$1 AND organization_id=$2 AND min_quantity<=$3 AND (valid_from IS NULL OR valid_from<=$4) AND (valid_to IS NULL OR valid_to>=$4) ORDER BY min_quantity DESC LIMIT 1`,[input.productId,input.buyerId,input.quantity,today]);
-  if(orgQty.rowCount)return {unitPrice:Number(orgQty.rows[0].unit_price),source:'org_quantity_price'};
-  const qty=await client.query(`SELECT unit_price FROM product_quantity_prices WHERE product_id=$1 AND organization_id IS NULL AND min_quantity<=$2 AND (valid_from IS NULL OR valid_from<=$3) AND (valid_to IS NULL OR valid_to>=$3) ORDER BY min_quantity DESC LIMIT 1`,[input.productId,input.quantity,today]);
-  if(qty.rowCount)return {unitPrice:Number(qty.rows[0].unit_price),source:'quantity_price'};
-  const org=await client.query(`SELECT price FROM product_prices WHERE product_id=$1 AND organization_id=$2 AND (valid_from IS NULL OR valid_from<=$3) AND (valid_to IS NULL OR valid_to>=$3) ORDER BY valid_from DESC NULLS LAST LIMIT 1`,[input.productId,input.buyerId,today]);
-  if(org.rowCount)return {unitPrice:Number(org.rows[0].price),source:'org_price'};
-  const base=await client.query(`SELECT price FROM product_prices WHERE product_id=$1 AND organization_id IS NULL AND (valid_from IS NULL OR valid_from<=$2) AND (valid_to IS NULL OR valid_to>=$2) ORDER BY valid_from DESC NULLS LAST LIMIT 1`,[input.productId,today]);
-  if(base.rowCount)return {unitPrice:Number(base.rows[0].price),source:'base_price'};
-  return null;
-}
-async function bestOfferDiscount(client:any, input:{productId:string,buyerId:string,quantity:number,unitPrice:number}){
-  const today=new Date().toISOString().slice(0,10);
-  const offers=await client.query(`SELECT name,type,value,free_quantity,min_quantity FROM offers WHERE active=true AND (product_id IS NULL OR product_id=$1) AND (organization_id IS NULL OR organization_id=$2) AND (starts_on IS NULL OR starts_on<=$3) AND (ends_on IS NULL OR ends_on>=$3) AND min_quantity<=$4`,[input.productId,input.buyerId,today,input.quantity]);
-  let best={discount:0,offerName:''};
-  const lineTotal=input.quantity*input.unitPrice;
-  for(const o of offers.rows){
-    let d=0;
-    if(o.type==='percentage')d=lineTotal*Number(o.value)/100;
-    else if(o.type==='fixed_per_unit')d=input.quantity*Number(o.value);
-    else if(o.type==='buy_x_get_y'){const free=Math.floor(input.quantity/Math.max(1,Number(o.min_quantity)))*Number(o.free_quantity||0);d=Math.min(free,input.quantity)*input.unitPrice;}
-    d=Math.min(d,lineTotal);
-    if(d>best.discount)best={discount:Math.round(d*100)/100,offerName:String(o.name)};
-  }
-  return best;
-}
+// Pricing engine lives in services/pricingEngine.mjs so the buyer catalog,
+// store orders and public store all resolve prices with identical rules.
 
 app.post('/api/db/sales-orders',auth,allow('admin','sales'),async(req:any,res:any)=>{
  if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});
@@ -203,9 +183,10 @@ app.post('/api/db/sales-orders/:id/fulfill',auth,allow('admin','warehouse'),asyn
 
 async function buildPricedLines(client:any, buyerId:string, lines:any[]){
   const priced:any[]=[];
+  const priceListId=await defaultChannelPriceListId(client);
   for(const line of lines){
     let unitPrice=line.unitPrice;let note='manual_price';
-    if(unitPrice===undefined){const resolved=await resolveSalePrice(client,{productId:line.productId,buyerId,quantity:line.enteredQuantity});if(!resolved)throw Object.assign(new Error('PRICE_NOT_CONFIGURED'),{status:400});unitPrice=resolved.unitPrice;note=resolved.source;}
+    if(unitPrice===undefined){const resolved=await resolveSalePrice(client,{productId:line.productId,buyerId,quantity:line.enteredQuantity,priceListId});if(!resolved)throw Object.assign(new Error('PRICE_NOT_CONFIGURED'),{status:400});unitPrice=resolved.unitPrice;note=resolved.source;}
     const offer=await bestOfferDiscount(client,{productId:line.productId,buyerId,quantity:line.enteredQuantity,unitPrice});
     priced.push({...line,unitPrice,discount:offer.discount,priceNote:offer.discount>0?note+'+offer:'+offer.offerName:note});
   }
@@ -237,10 +218,61 @@ app.post('/api/db/transfers/:id/receive',auth,allow('admin','warehouse'),async(r
 
 // Stage 65: buyer store on the server. The buyer's organization comes from user_organizations; prices and offers resolve server-side.
 app.post('/api/db/users/:id/organization',auth,allow('admin'),async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});const parsed=z.object({organizationId:z.string().uuid()}).safeParse(req.body);if(!parsed.success||!z.string().uuid().safeParse(req.params.id).success)return res.status(400).json({error:'INVALID_LINK'});try{const org=(await query('SELECT id FROM organizations WHERE id=$1 AND active=true',[parsed.data.organizationId])).rows[0];if(!org)return res.status(404).json({error:'ORGANIZATION_NOT_FOUND'});await query('INSERT INTO user_organizations(user_id,organization_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[req.params.id,parsed.data.organizationId]);await query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[req.user.sub,'user_organization_linked','user',req.params.id,{organizationId:parsed.data.organizationId}]);res.json({linked:true});}catch{res.status(500).json({error:'LINK_FAILED'});}});
-app.get('/api/db/store/catalog',auth,allow('buyer','admin'),async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const orgId=req.user.role==='buyer'?await buyerOrganizationId({query},String(req.user.sub)):null;const products=(await query("SELECT p.id,p.sku,p.name,p.unit,c.name AS category FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.active=true ORDER BY p.name LIMIT 200")).rows;const items=[];for(const prod of products){let price=null,source=null;if(orgId){const r=await resolveSalePrice({query},{productId:prod.id,buyerId:orgId,quantity:1});if(r){price=r.unitPrice;source=r.source;}}if(price===null){const base=(await query('SELECT price FROM product_prices WHERE product_id=$1 AND organization_id IS NULL ORDER BY valid_from DESC NULLS LAST LIMIT 1',[prod.id])).rows[0];if(base){price=Number(base.price);source='base_price';}}const avail=(await query('SELECT COALESCE(SUM(quantity-reserved),0) AS available FROM stock_balances sb JOIN batches b ON b.id=sb.batch_id WHERE b.product_id=$1 AND b.status=\'active\'',[prod.id])).rows[0];items.push({...prod,price,price_source:source,available:Number(avail.available)});}res.json({organizationId:orgId,items});}catch{res.status(500).json({error:'STORE_CATALOG_FAILED'});}});
+// Buyer checkout needs only active warehouse names; never expose the full ops list.
+app.get('/api/db/store/checkout/warehouses',auth,allow('buyer','admin'),async(_req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const items=(await query('SELECT id,code,name,address FROM warehouses WHERE active=true ORDER BY name')).rows;res.json({items});}catch{res.status(500).json({error:'CHECKOUT_WAREHOUSES_FAILED'});}});
+app.get('/api/db/store/catalog',auth,allow('buyer','admin'),async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const orgId=req.user.role==='buyer'?await buyerOrganizationId({query},String(req.user.sub)):null;const priceListId=await defaultChannelPriceListId({query});const products=(await query("SELECT p.id,p.sku,p.name,p.unit,c.name AS category FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.active=true AND p.status='active' AND p.can_sell=true ORDER BY p.name LIMIT 200")).rows;const items=[];for(const prod of products){const resolved=await resolveSalePrice({query},{productId:prod.id,buyerId:orgId,quantity:1,priceListId});const avail=(await query('SELECT COALESCE(SUM(available),0) AS available FROM vw_sellable_stock_by_product WHERE product_id=$1',[prod.id])).rows[0];items.push({...prod,price:resolved?resolved.unitPrice:null,price_source:resolved?resolved.source:null,available:Number(avail.available)});}res.json({organizationId:orgId,items});}catch{res.status(500).json({error:'STORE_CATALOG_FAILED'});}});
 app.get('/api/db/store/orders',auth,allow('buyer'),async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const orgId=await buyerOrganizationId({query},String(req.user.sub));if(!orgId)return res.status(403).json({error:'BUYER_ORG_NOT_LINKED'});const items=(await query(`SELECT so.id,so.order_no,so.status,so.created_at,w.name AS warehouse_name,COALESCE((SELECT SUM(quantity*unit_price-discount) FROM sales_order_lines WHERE order_id=so.id),0) AS total FROM sales_orders so JOIN warehouses w ON w.id=so.warehouse_id WHERE so.buyer_id=$1 ORDER BY so.created_at DESC LIMIT 100`,[orgId])).rows;res.json({items});}catch{res.status(500).json({error:'STORE_ORDERS_FAILED'});}});
 const storeOrderSchema=z.object({warehouseId:z.string().uuid(),lines:z.array(z.object({productId:z.string().uuid(),enteredQuantity:z.number().positive()}).strict()).min(1).max(200)}).strict();
-app.post('/api/db/store/orders',auth,allow('buyer'),async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});const parsed=storeOrderSchema.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:'INVALID_STORE_ORDER'});try{const created=await withTransaction(async(client:any)=>{const orgId=await buyerOrganizationId(client,String(req.user.sub));if(!orgId)throw Object.assign(new Error('BUYER_ORG_NOT_LINKED'),{status:403});const warehouse=(await client.query('SELECT id FROM warehouses WHERE id=$1 AND active=true',[parsed.data.warehouseId])).rows[0];if(!warehouse)throw Object.assign(new Error('WAREHOUSE_NOT_FOUND'),{status:404});const orderNo=`SO-${Date.now()}-${randomUUID().slice(0,8).toUpperCase()}`;const header=(await client.query("INSERT INTO sales_orders(order_no,buyer_id,warehouse_id,status,created_by) VALUES($1,$2,$3,'submitted',$4) RETURNING id,order_no,buyer_id,warehouse_id,status,created_at",[orderNo,orgId,parsed.data.warehouseId,req.user.sub])).rows[0];const priced=await buildPricedLines(client,orgId,parsed.data.lines);const lines=await insertOrderLines(client,{kind:'sale',orderId:header.id,lines:priced});await client.query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[req.user.sub,'store_order_created','sales_order',header.id,{lineCount:lines.length,via:'buyer_store'}]);return {order:header,lines};});res.status(201).json(created);}catch(e:any){if(e?.status)return res.status(e.status).json({error:e.message});if(orderErrors.has(e?.message))return res.status(400).json({error:e.message});return res.status(500).json({error:'STORE_ORDER_FAILED'});}});
+app.post('/api/db/store/orders',auth,allow('buyer'),async(req:any,res:any)=>{
+ if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});
+ const parsed=storeOrderSchema.safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:'INVALID_STORE_ORDER'});
+ const idem=String(req.get('Idempotency-Key')||'').trim().slice(0,200);
+ const requestHash=createHash('sha256').update(JSON.stringify({userId:String(req.user.sub),...parsed.data})).digest('hex');
+ try{
+  if(idem){
+   const prior=(await query('SELECT * FROM idempotency_keys WHERE key=$1 AND scope=$2',[idem,'store_order'])).rows[0];
+   if(prior&&new Date(prior.expires_at).getTime()>Date.now()){
+    if(prior.request_hash!==requestHash)return res.status(409).json({error:'IDEMPOTENCY_KEY_REUSED'});
+    if(prior.status==='done')return res.status(200).json(prior.response);
+    if(prior.status==='in_progress')return res.status(409).json({error:'REQUEST_IN_PROGRESS'});
+   }
+  }
+  const created:any=await withTransaction(async(client:any)=>{
+   if(idem){
+    const claimed=(await client.query("INSERT INTO idempotency_keys(key,scope,request_hash,status) VALUES($1,$2,$3,'in_progress') ON CONFLICT(key) DO NOTHING RETURNING key",[idem,'store_order',requestHash])).rows[0];
+    if(!claimed){
+     const prior=(await client.query('SELECT * FROM idempotency_keys WHERE key=$1 AND scope=$2 FOR UPDATE',[idem,'store_order'])).rows[0];
+     if(prior&&new Date(prior.expires_at).getTime()>Date.now()){
+      if(prior.request_hash!==requestHash)throw Object.assign(new Error('IDEMPOTENCY_KEY_REUSED'),{status:409});
+      if(prior.status==='done')return {__replay:prior.response};
+      throw Object.assign(new Error('REQUEST_IN_PROGRESS'),{status:409});
+     }
+     await client.query("UPDATE idempotency_keys SET scope=$2,request_hash=$3,status='in_progress',response=NULL,created_at=now(),expires_at=now()+interval '24 hours' WHERE key=$1",[idem,'store_order',requestHash]);
+    }
+   }
+   const orgId=await buyerOrganizationId(client,String(req.user.sub));
+   if(!orgId)throw Object.assign(new Error('BUYER_ORG_NOT_LINKED'),{status:403});
+   const warehouse=(await client.query('SELECT id FROM warehouses WHERE id=$1 AND active=true',[parsed.data.warehouseId])).rows[0];
+   if(!warehouse)throw Object.assign(new Error('WAREHOUSE_NOT_FOUND'),{status:404});
+   const orderNo=`SO-${Date.now()}-${randomUUID().slice(0,8).toUpperCase()}`;
+   const header=(await client.query("INSERT INTO sales_orders(order_no,buyer_id,warehouse_id,status,created_by) VALUES($1,$2,$3,'submitted',$4) RETURNING id,order_no,buyer_id,warehouse_id,status,created_at",[orderNo,orgId,parsed.data.warehouseId,req.user.sub])).rows[0];
+   const priced=await buildPricedLines(client,orgId,parsed.data.lines);
+   const lines=await insertOrderLines(client,{kind:'sale',orderId:header.id,lines:priced});
+   await client.query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[req.user.sub,'store_order_created','sales_order',header.id,{lineCount:lines.length,via:'buyer_store'}]);
+   const result={order:header,lines};
+   if(idem)await client.query("UPDATE idempotency_keys SET status='done',response=$2 WHERE key=$1",[idem,JSON.stringify(result)]);
+   return result;
+  });
+  if(created.__replay)return res.status(200).json(created.__replay);
+  res.status(201).json(created);
+ }catch(e:any){
+  if(idem)await query("UPDATE idempotency_keys SET status='failed' WHERE key=$1 AND status='in_progress'",[idem]).catch(()=>{});
+  if(e?.status)return res.status(e.status).json({error:e.message});
+  if(orderErrors.has(e?.message))return res.status(400).json({error:e.message});
+  return res.status(500).json({error:'STORE_ORDER_FAILED'});
+ }
+});
 
 
 // Stage 67: batch safety — recall, quarantine, write-off, impact and tiered expiry alerts.
@@ -296,6 +328,7 @@ async function start(){
   void scan();const timer=setInterval(scan,intervalMs);timer.unref();
   console.log(`MEDNOVA notification scheduler enabled (${intervalMs}ms)`);
  }
+ if(pool){startWebhookWorker({query});}
  app.listen(port,()=>console.log(`MEDNOVA API listening on ${port}`));}
 start();
 process.on('SIGTERM',async()=>{await closePool();process.exit(0);});

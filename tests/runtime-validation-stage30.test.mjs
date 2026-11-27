@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
-test('stage 30 runtime validation script is syntax-valid and contains runtime checks', () => {
+test('stage 30 runtime validation script is syntax-valid and contains runtime checks', (t) => {
   const script = readFileSync('scripts/runtime-validation.sh', 'utf8');
-  execFileSync('bash', ['-n', 'scripts/runtime-validation.sh']);
+  if (process.platform === 'win32') {
+    // Windows 'bash' is often only the WSL launcher without an installed distro.
+    t.diagnostic('POSIX bash unavailable on Windows; skipped shell syntax check.');
+  } else {
+    execFileSync('bash', ['-n', 'scripts/runtime-validation.sh']);
+  }
   assert.match(script, /docker compose config/);
   assert.match(script, /docker compose build/);
   assert.match(script, /docker compose up -d/);

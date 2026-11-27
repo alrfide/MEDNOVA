@@ -1,0 +1,768 @@
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {ChevronDown, MapPin, Package, Phone, Search, ShoppingCart, X} from 'lucide-react';
+import {apiRequest} from '../api/client.mjs';
+import {
+  clampQuantity, loadGuestCart, saveGuestCart, addCartLine, updateCartQuantity, removeCartLine,
+} from '../cart/guestCart.mjs';
+import type {CartLine} from '../cart/guestCart.mjs';
+import './publicStorefront.css';
+
+type AnyRecord = Record<string, any>;
+type Route = {kind: 'root' | 'page' | 'preview' | 'unknown'; slug?: string; token?: string};
+type CatalogState = {
+  q: string; categoryId: string; profileCode: string; collectionId: string;
+  filters: Record<string, string[]>; sort: string; limit: number; offset: number;
+};
+type CatalogResponse = {items: AnyRecord[]; total: number; limit: number; offset: number};
+
+const DEFAULT_CHANNEL: AnyRecord = {code: 'WEB', name: 'متجر MEDNOVA', nameEn: 'MEDNOVA Store', currency: 'YER', locale: 'ar', settings: {}};
+const SORTS: [string, string][] = [
+  ['name', 'الاسم'], ['newest', 'الأحدث'], ['price_asc', 'السعر: الأقل أولاً'], ['price_desc', 'السعر: الأعلى أولاً'],
+];
+
+function asObject(value: any): AnyRecord {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function textOf(value: any, locale: string): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  if (Array.isArray(value)) return value.map((part) => textOf(part, locale)).filter(Boolean).join(' ');
+  const obj = asObject(value);
+  return textOf(obj[locale] ?? obj.en ?? obj.ar ?? obj.value ?? obj.label ?? obj.text ?? '', locale);
+}
+
+function configText(config: any, locale: string, keys: string[]): string {
+  const cfg = asObject(config);
+  const localized = asObject(cfg[locale]);
+  for (const key of keys) {
+    const candidates = [localized[key], cfg[key], localized[key.replace(/Ar$/, '')], cfg[`${key}${locale === 'en' ? 'En' : 'Ar'}`]];
+    for (const candidate of candidates) {
+      const text = textOf(candidate, locale).trim();
+      if (text) return text;
+    }
+  }
+  return '';
+}
+
+function configValue(config: any, locale: string, keys: string[]): any {
+  const cfg = asObject(config);
+  const localized = asObject(cfg[locale]);
+  for (const key of keys) {
+    if (localized[key] !== undefined) return localized[key];
+    if (cfg[key] !== undefined) return cfg[key];
+    const alt = locale === 'en' ? `${key}En` : `${key}Ar`;
+    if (cfg[alt] !== undefined) return cfg[alt];
+  }
+  return undefined;
+}
+
+function settingsMap(settings: any[]): AnyRecord {
+  const out: AnyRecord = {};
+  for (const item of Array.isArray(settings) ? settings : []) {
+    if (item?.key) out[item.key] = item.value;
+  }
+  return out;
+}
+
+function money(value: any, currency: string, locale: string): string {
+  const amount = Number(value || 0);
+  const code = currency || 'YER';
+  try {
+    return new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'ar-YE', {
+      style: 'currency', currency: code, maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${code}`;
+  }
+}
+
+function parseRoute(): Route {
+  const parts = window.location.pathname.split('/').filter(Boolean);
+  if (parts[0] !== 'store') return {kind: 'unknown'};
+  if (parts[1] === 'preview' && parts[2]) return {kind: 'preview', token: decodeURIComponent(parts[2])};
+  if (parts[1] === 'page' && parts[2]) return {kind: 'page', slug: decodeURIComponent(parts[2])};
+  return {kind: 'root'};
+}
+
+function parseFilters(raw: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const pair of String(raw || '').split(',')) {
+    const index = pair.indexOf(':');
+    if (index <= 0 || index === pair.length - 1) continue;
+    const code = pair.slice(0, index).trim();
+    const value = pair.slice(index + 1).trim();
+    if (!code || !value) continue;
+    (out[code] ||= []).push(value);
+  }
+  return out;
+}
+
+function serializeFilters(filters: Record<string, string[]>): string {
+  return Object.entries(filters).flatMap(([code, values]) => (Array.isArray(values) ? values : []).map((value) => `${code}:${value}`)).join(',');
+}
+
+function initialCatalog(): CatalogState {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    q: params.get('q') || '', categoryId: params.get('categoryId') || '',
+    profileCode: params.get('profileCode') || '', collectionId: params.get('collectionId') || '',
+    filters: parseFilters(params.get('filters') || ''), sort: params.get('sort') || 'name',
+    limit: Math.min(Math.max(Number(params.get('limit')) || 12, 1), 100),
+    offset: Math.max(Number(params.get('offset')) || 0, 0),
+  };
+}
+
+function productParams(source: AnyRecord): URLSearchParams {
+  const params = new URLSearchParams();
+  const put = (key: string, value: any) => {
+    const text = textOf(value, 'ar').trim();
+    if (text) params.set(key, text);
+  };
+  put('q', source.q ?? source.search ?? source.query);
+  put('categoryId', source.categoryId ?? source.category_id);
+  put('profileCode', source.profileCode ?? source.profile_code);
+  put('collectionId', source.collectionId ?? source.collection_id);
+  put('sort', source.sort || 'name');
+  put('limit', source.limit || 12);
+  put('offset', source.offset || 0);
+  const rawFilters = source.filters ?? source.fieldFilters;
+  const filterString = typeof rawFilters === 'string' ? rawFilters
+    : Object.entries(asObject(rawFilters)).flatMap(([code, values]) =>
+      (Array.isArray(values) ? values : [values]).map((value) => `${code}:${textOf(value, 'ar')}`)).join(',');
+  if (filterString) params.set('filters', filterString);
+  params.set('channel', String(source.channel || DEFAULT_CHANNEL.code));
+  return params;
+}
+
+function optionList(facet: AnyRecord, locale: string): {value: string; label: string}[] {
+  const cfg = asObject(facet.config);
+  const raw = cfg.options ?? cfg.values ?? cfg.items ?? facet.options ?? [];
+  const values = Array.isArray(raw) ? raw : Object.entries(asObject(raw)).map(([value, label]) => ({value, label}));
+  return values.map((item: any) => {
+    if (typeof item === 'string' || typeof item === 'number') return {value: String(item), label: String(item)};
+    if (Array.isArray(item)) return {value: String(item[0] ?? ''), label: textOf(item[1] ?? item[0], locale)};
+    const obj = asObject(item);
+    return {
+      value: String(obj.value ?? obj.code ?? obj.id ?? ''),
+      label: textOf(obj.label ?? obj.labelEn ?? obj.name ?? obj[locale] ?? obj.value ?? '', locale) || String(obj.value ?? ''),
+    };
+  }).filter((item: {value: string}) => item.value);
+}
+
+function normalizeImage(value: any): string {
+  const url = textOf(Array.isArray(value) ? value[0] : value, 'ar').trim();
+  return /^(https?:|\/|data:image\/)/i.test(url) ? url : '';
+}
+
+function ProductCard({product, locale, currency, inCart, onOpen, onAdd}: {
+  product: AnyRecord; locale: string; currency: string; inCart: number;
+  onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void;
+}) {
+  const name = locale === 'en' && textOf(product.name_en, 'en') ? textOf(product.name_en, 'en') : textOf(product.name, locale);
+  const available = Number(product.available ?? 0);
+  const image = normalizeImage(product.main_image ?? product.image);
+  return <article className="ps-card">
+    <button type="button" className="ps-card-media" onClick={() => onOpen(String(product.id))} aria-label={`${name} — ${locale === 'en' ? 'details' : 'تفاصيل'}`}>
+      {image ? <img src={image} alt={name} loading="lazy" onError={(event) => { event.currentTarget.style.display = 'none'; }}/>
+        : <span className="ps-card-icon"><Package size={28}/></span>}
+      {available <= 0 && <span className="ps-out">{locale === 'en' ? 'Out of stock' : 'غير متاح'}</span>}
+    </button>
+    <div className="ps-card-body">
+      {textOf(product.category, locale) && <span className="ps-chip ps-chip-sm">{textOf(product.category, locale)}</span>}
+      <h3><button type="button" onClick={() => onOpen(String(product.id))}>{name}</button></h3>
+      <small dir="ltr">{textOf(product.sku, locale)}</small>
+      <div className="ps-card-bottom">
+        <b>{money(product.price, currency, locale)}</b>
+        <button type="button" className="ps-add" disabled={available <= 0} onClick={() => onAdd(product)}
+          aria-label={`${locale === 'en' ? 'Add' : 'أضف'} ${name} ${inCart ? `(${inCart})` : ''}`}>
+          <ShoppingCart size={15}/>
+        </button>
+      </div>
+      <span className="ps-availability">{locale === 'en' ? 'Available' : 'متاح'}: {Number(available).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</span>
+    </div>
+  </article>;
+}
+
+function ProductCollection({source, locale, currency, variant, cart, onOpen, onAdd}: {
+  source: AnyRecord; locale: string; currency: string; variant: 'grid' | 'carousel';
+  cart: CartLine[]; onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void;
+}) {
+  const [result, setResult] = useState<CatalogResponse>({items: [], total: 0, limit: 0, offset: 0});
+  const [error, setError] = useState('');
+  const key = JSON.stringify(source);
+  useEffect(() => {
+    let alive = true;
+    setError('');
+    const params = productParams({...source, channel: source.channel || DEFAULT_CHANNEL.code});
+    apiRequest(`/api/store/products?${params.toString()}`)
+      .then((data: any) => { if (alive) setResult({items: data.items || [], total: Number(data.total || 0), limit: Number(data.limit || 0), offset: Number(data.offset || 0)}); })
+      .catch(() => { if (alive) setError(locale === 'en' ? 'Could not load products.' : 'تعذر تحميل المنتجات.'); });
+    return () => { alive = false; };
+  }, [key, locale]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div className={variant === 'carousel' ? 'ps-carousel' : 'ps-product-grid'}>
+    {error && <p role="status">{error}</p>}
+    {!error && result.items.map((product) => <ProductCard key={product.id} product={product} locale={locale} currency={currency}
+      inCart={cart.find((line) => line.productId === product.id)?.quantity || 0} onOpen={onOpen} onAdd={onAdd}/>)}
+    {!error && !result.items.length && <p className="ps-empty" role="status">{locale === 'en' ? 'No products to show yet.' : 'لا توجد منتجات لعرضها حالياً.'}</p>}
+  </div>;
+}
+
+export default function PublicStorefront() {
+  const [route, setRoute] = useState<Route>(() => parseRoute());
+  const [bootstrap, setBootstrap] = useState<any>(null);
+  const [pageData, setPageData] = useState<any>(null);
+  const [loadingBoot, setLoadingBoot] = useState(true);
+  const [loadingPage, setLoadingPage] = useState(true);
+  const [notice, setNotice] = useState('');
+  const [catalog, setCatalog] = useState<CatalogResponse>({items: [], total: 0, limit: 12, offset: 0});
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [query, setQuery] = useState<CatalogState>(() => initialCatalog());
+  const [searchDraft, setSearchDraft] = useState(() => initialCatalog().q);
+  const [detailId, setDetailId] = useState('');
+  const [detail, setDetail] = useState<any>(null);
+  const [detailError, setDetailError] = useState('');
+  const [cart, setCart] = useState<CartLine[]>(() => loadGuestCart());
+  const [cartOpen, setCartOpen] = useState(false);
+  const [querySlug, setQuerySlug] = useState(() => new URLSearchParams(window.location.search).get('slug') || '');
+
+  const channel = useMemo(() => asObject(pageData?.channel ?? bootstrap?.channel ?? DEFAULT_CHANNEL), [pageData, bootstrap]);
+  const locale = /^en(-|_|$)/i.test(String(channel.locale || '')) ? 'en' : 'ar';
+  // Loader inputs stay independent of the loaded page. Deriving them from pageData
+  // makes each successful load retrigger the effect (preview tokens got consumed
+  // repeatedly until the rate limit kicked in).
+  const bootstrapChannel = useMemo(() => asObject(bootstrap?.channel ?? DEFAULT_CHANNEL), [bootstrap]);
+  const bootstrapChannelCode = String(bootstrapChannel.code || DEFAULT_CHANNEL.code);
+  const bootstrapLocale = /^en(-|_|$)/i.test(String(bootstrapChannel.locale || '')) ? 'en' : 'ar';
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const dir = locale === 'en' ? 'ltr' : 'rtl';
+  const currency = String(channel.currency || 'YER');
+  const settings = useMemo(() => settingsMap(bootstrap?.settings), [bootstrap]);
+  const storeName = configText(channel.settings, locale, ['store_name', 'name', 'title'])
+    || textOf(settings.store_name, locale) || textOf(channel.name, locale);
+  const slogan = configText(channel.settings, locale, ['store_slogan', 'slogan'])
+    || textOf(settings.store_slogan, locale);
+  const address = configText(channel.settings, locale, ['store_address', 'address'])
+    || textOf(settings.store_address, locale);
+  const phone = configText(channel.settings, locale, ['store_phone', 'phone'])
+    || textOf(settings.store_phone, locale);
+
+  useEffect(() => {
+    const onPop = () => setRoute(parseRoute());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    apiRequest(`/api/store/bootstrap?channel=${encodeURIComponent(DEFAULT_CHANNEL.code)}`)
+      .then((data: any) => { if (alive) setBootstrap(data); })
+      .catch(() => { if (alive) setNotice(localeRef.current === 'en' ? 'Some store settings could not be loaded.' : 'تعذر تحميل بعض إعدادات المتجر؛ يتم عرض الكتالوج المتاح.'); })
+      .finally(() => { if (alive) setLoadingBoot(false); });
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    setLoadingPage(true);
+    setPageData(null);
+    const fallback = async () => {
+      const pages = bootstrap?.pages || [];
+      return pages.find((page: AnyRecord) => page.page_type === 'home') || pages[0];
+    };
+    const load = async () => {
+      if (route.kind === 'preview' && route.token) {
+        const data: any = await apiRequest(`/api/store/preview/${encodeURIComponent(route.token)}`);
+        return data;
+      }
+      const fallbackPage = await fallback();
+      const slug = route.slug || (route.kind === 'root' ? querySlug : '') || fallbackPage?.slug;
+      if (!slug) return null;
+      return await apiRequest(`/api/store/pages/${encodeURIComponent(slug)}?channel=${encodeURIComponent(bootstrapChannelCode)}`);
+    };
+    load()
+      .then((data: any) => { if (alive) setPageData(data || null); })
+      .catch((error: any) => {
+        if (!alive) return;
+        setPageData(null);
+        const messageLocale = localeRef.current;
+        setNotice(route.kind === 'preview'
+          ? (messageLocale === 'en' ? 'Preview link is invalid or expired.' : 'رابط المعاينة غير صالح أو منتهٍ.')
+          : (error?.status === 404 ? '' : messageLocale === 'en' ? 'The page could not be loaded; showing the catalog.' : 'تعذر تحميل الصفحة؛ يتم عرض الكتالوج.'));
+      })
+      .finally(() => { if (alive) setLoadingPage(false); });
+    return () => { alive = false; };
+  }, [route.kind, route.slug, route.token, bootstrap, bootstrapChannelCode, querySlug, bootstrapLocale]);
+
+  useEffect(() => {
+    const params = productParams({...query, filters: serializeFilters(query.filters), channel: channel.code || 'WEB'});
+    let alive = true;
+    setCatalogLoading(true);
+    apiRequest(`/api/store/products?${params.toString()}`)
+      .then((data: any) => {
+        if (!alive) return;
+        setCatalog({items: data.items || [], total: Number(data.total || 0), limit: Number(data.limit || 12), offset: Number(data.offset || 0)});
+      })
+      .catch(() => { if (alive) { setCatalog({items: [], total: 0, limit: query.limit, offset: query.offset}); setNotice(localeRef.current === 'en' ? 'Catalog is temporarily unavailable.' : 'الكتالوج غير متاح حالياً.'); } })
+      .finally(() => { if (alive) setCatalogLoading(false); });
+    return () => { alive = false; };
+  }, [query.q, query.categoryId, query.profileCode, query.collectionId, query.sort, query.limit, query.offset, serializeFilters(query.filters), channel.code, bootstrapLocale]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (query.q) params.set('q', query.q);
+    if (query.categoryId) params.set('categoryId', query.categoryId);
+    if (query.profileCode) params.set('profileCode', query.profileCode);
+    if (query.collectionId) params.set('collectionId', query.collectionId);
+    const filters = serializeFilters(query.filters);
+    if (filters) params.set('filters', filters);
+    if (query.sort !== 'name') params.set('sort', query.sort);
+    if (query.limit !== 12) params.set('limit', String(query.limit));
+    if (query.offset) params.set('offset', String(query.offset));
+    if (route.kind === 'root' && querySlug) params.set('slug', querySlug);
+    const search = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${search ? `?${search}` : ''}`);
+  }, [query, route.kind, querySlug]);
+
+  useEffect(() => {
+    const seo = asObject(pageData?.page?.seo);
+    document.title = textOf(seo.title, locale) || (locale === 'en' ? storeName : storeName) || 'MEDNOVA';
+    const description = textOf(seo.description, locale);
+    if (description) {
+      let meta = document.querySelector('meta[name="description"]');
+      if (!meta) { meta = document.createElement('meta'); meta.setAttribute('name', 'description'); document.head.appendChild(meta); }
+      meta.setAttribute('content', description);
+    }
+  }, [pageData, storeName, locale]);
+
+  useEffect(() => { saveGuestCart(cart); }, [cart]);
+
+  useEffect(() => {
+    if (!detailId) { setDetail(null); return; }
+    let alive = true;
+    setDetail(null);
+    setDetailError('');
+    apiRequest(`/api/store/products/${encodeURIComponent(detailId)}?channel=${encodeURIComponent(channel.code || 'WEB')}`)
+      .then((data: any) => { if (alive) setDetail(data.item || data); })
+      .catch(() => { if (alive) setDetailError(locale === 'en' ? 'Product details are not available.' : 'تعذر تحميل تفاصيل المنتج.'); });
+    return () => { alive = false; };
+  }, [detailId, channel.code, locale]);
+
+  useEffect(() => {
+    if (!detailId && !cartOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setDetailId(''); setCartOpen(false); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailId, cartOpen]);
+
+  const addToCart = useCallback((product: AnyRecord) => {
+    setCart((current) => addCartLine(current, {
+      productId: product.id, sku: product.sku, name: product.name, price: product.price, quantity: 1,
+    }));
+  }, []);
+  const changeQuantity = useCallback((productId: string, quantity: number) => {
+    setCart((current) => updateCartQuantity(current, productId, clampQuantity(quantity)));
+  }, []);
+  const removeLine = useCallback((productId: string) => setCart((current) => removeCartLine(current, productId)), []);
+  const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const subtotal = cart.reduce((sum, line) => sum + line.quantity * Number(line.price || 0), 0);
+
+  const navigateToPage = (slug: string) => {
+    const next = `/store/page/${encodeURIComponent(slug)}`;
+    window.history.pushState({}, '', next);
+    setRoute(parseRoute());
+    setDetailId('');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const goHome = () => {
+    window.history.pushState({}, '', '/store');
+    setRoute(parseRoute());
+    setQuerySlug('');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const handleMenu = (item: AnyRecord) => {
+    const value = String(item.linkValue || '');
+    const type = String(item.linkType || 'url');
+    if (type === 'page' || (type === 'url' && value.startsWith('/store/page/'))) return navigateToPage(value.replace('/store/page/', ''));
+    if (type === 'category') { setQuery((current) => ({...current, categoryId: value, offset: 0})); return; }
+    if (type === 'collection') { setQuery((current) => ({...current, collectionId: value, offset: 0})); return; }
+    if (type === 'profile') { setQuery((current) => ({...current, profileCode: value, offset: 0})); return; }
+    if (type === 'product') { setDetailId(value); return; }
+    if (/^https?:\/\//i.test(value) || value.startsWith('/')) { window.location.assign(value); return; }
+    if (value) setQuery((current) => ({...current, q: value, offset: 0}));
+  };
+  const menuHref = (item: AnyRecord) => {
+    const value = String(item.linkValue || '');
+    if (/^https?:\/\//i.test(value) || value.startsWith('/store')) return value;
+    return '#';
+  };
+
+  const allMenus = useMemo(() => {
+    const menus = [...(pageData?.menus || []), ...(bootstrap?.menus || [])];
+    const seen = new Set<string>();
+    return menus.filter((menu: AnyRecord) => {
+      const key = String(menu.code || menu.name || '');
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [pageData, bootstrap]);
+  const menuFor = (location: string) => allMenus.filter((menu: AnyRecord) => String(menu.location || 'header') === location);
+
+  const menuNode = (menu: AnyRecord) => {
+    const children = (menu.items || []).filter((item: AnyRecord) => !item.parentId);
+    if (!children.length) return null;
+    return <div className="ps-menu" key={String(menu.code || menu.name)}>
+      <b>{locale === 'en' ? textOf(menu.name, 'en') : textOf(menu.name, 'ar')}</b>
+      {children.map((item: AnyRecord, index: number) => {
+        const label = locale === 'en' && textOf(item.labelEn, 'en') ? textOf(item.labelEn, 'en') : textOf(item.label, locale);
+        const href = menuHref(item);
+        return href === '#' || String(item.linkType || 'url') !== 'url'
+          ? <button key={item.id || index} type="button" onClick={() => handleMenu(item)}>{label}</button>
+          : <a key={item.id || index} href={href} target={item.target || undefined} rel={item.target === '_blank' ? 'noopener noreferrer' : undefined}>{label}</a>;
+      })}
+    </div>;
+  };
+
+  const renderCta = (config: any) => {
+    const raw = configValue(config, locale, ['cta', 'button', 'link']) ?? config;
+    const cta = asObject(raw);
+    const label = typeof raw === 'string' ? raw : textOf(cta.label ?? cta.text ?? cta.title, locale);
+    const url = typeof raw === 'string' ? '' : String(cta.url ?? cta.href ?? '');
+    if (!label || !url) return null;
+    const external = /^https?:\/\//i.test(url);
+    return <a className="ps-cta" href={url} target={cta.target === '_blank' ? '_blank' : undefined}
+      rel={cta.target === '_blank' ? 'noopener noreferrer' : undefined}>{label}</a>;
+  };
+
+  const chips = useMemo(() => {
+    const out: {key: string; value: string; label: string}[] = [];
+    for (const collection of bootstrap?.collections || []) {
+      const rules = asObject(collection.rules);
+      const label = locale === 'en' && textOf(collection.name_en, 'en') ? textOf(collection.name_en, 'en') : textOf(collection.name, locale);
+      if (!label) continue;
+      if (rules.categoryId) out.push({key: 'categoryId', value: String(rules.categoryId), label});
+      else if (rules.profileCode) out.push({key: 'profileCode', value: String(rules.profileCode), label});
+      else out.push({key: 'collectionId', value: String(collection.id), label});
+    }
+    for (const page of bootstrap?.pages || []) {
+      const label = locale === 'en' && textOf(page.title_en, 'en') ? textOf(page.title_en, 'en') : textOf(page.title, locale);
+      if (label && page.slug) out.push({key: 'page', value: String(page.slug), label});
+    }
+    return out;
+  }, [bootstrap, locale]);
+
+  const renderBlock = (block: AnyRecord, index: number) => {
+    if (block.visible === false) return null;
+    const type = String(block.block_type || block.blockType || '').toLowerCase();
+    const config = asObject(block.config);
+    const source = asObject(block.data_source ?? block.dataSource);
+    const title = configText(config, locale, ['title', 'heading']) || textOf(block.title, locale);
+    const body = configText(config, locale, ['text', 'description', 'subtitle', 'body', 'content']);
+    const image = normalizeImage(configValue(config, locale, ['image', 'imageUrl', 'backgroundImage', 'src', 'image_url']));
+    const itemsRaw = configValue(config, locale, ['items', 'slides', 'list', 'entries']) || [];
+    const items = Array.isArray(itemsRaw) ? itemsRaw : [];
+    const heading = title
+      ? (index === 0 ? <h1 className="ps-block-title">{title}</h1> : <h3 className="ps-block-title">{title}</h3>)
+      : null;
+    const blockKey = block.id || `${type}-${index}`;
+
+    if (type === 'spacer') {
+      return <div key={blockKey} className="ps-spacer" style={{height: `${Math.min(Math.max(Number(config.height || 24), 0), 240)}px`}} aria-hidden="true"/>;
+    }
+    if (type === 'product_grid' || type === 'product_carousel' || type === 'collection') {
+      return <section key={blockKey} className="ps-block ps-block-products" aria-label={title || undefined}>
+        {heading}{body && <p className="ps-muted">{body}</p>}
+        <ProductCollection source={source} locale={locale} currency={currency} variant={type === 'product_carousel' ? 'carousel' : 'grid'}
+          cart={cart} onOpen={setDetailId} onAdd={addToCart}/>
+        {renderCta(config)}
+      </section>;
+    }
+    if (type === 'category_grid') {
+      return <section key={blockKey} className="ps-block" aria-label={title || undefined}>
+        {heading}{body && <p className="ps-muted">{body}</p>}
+        <div className="ps-category-grid">{chips.map((chip) => <button type="button" key={`${chip.key}-${chip.value}`} className="ps-category"
+          onClick={() => chip.key === 'page' ? navigateToPage(chip.value) : setQuery((current) => ({...current, [chip.key]: chip.value, offset: 0}))}>{chip.label}</button>)}</div>
+      </section>;
+    }
+    if (type === 'hero' || type === 'banner') {
+      return <section key={blockKey} className={`ps-hero ${type === 'banner' ? 'ps-banner' : ''}`}
+        style={image ? {backgroundImage: `linear-gradient(90deg,rgba(9,48,75,.88),rgba(9,48,75,.42)),url("${image.replace(/"/g, '%22')}")`} : undefined}>
+        <div className="ps-hero-content">{heading}{body && <p>{body}</p>}{renderCta(config)}</div>
+      </section>;
+    }
+    if (type === 'rich_text') {
+      return <section key={blockKey} className="ps-block ps-rich">{heading}
+        {(Array.isArray(body) ? body : [body]).filter(Boolean).map((paragraph: any, i: number) => <p key={i}>{textOf(paragraph, locale)}</p>)}{renderCta(config)}</section>;
+    }
+    if (type === 'testimonials' || type === 'features') {
+      return <section key={blockKey} className="ps-block" aria-label={title || undefined}>{heading}
+        <div className="ps-item-grid">{items.map((item: any, i: number) => {
+          const obj = asObject(item);
+          return <article key={obj.id || i} className="ps-item">
+            <h4>{configText(obj, locale, ['title', 'name', 'author']) || textOf(item, locale)}</h4>
+            <p>{configText(obj, locale, ['text', 'description', 'body', 'quote', 'content'])}</p>
+          </article>;
+        })}</div>{renderCta(config)}</section>;
+    }
+    if (type === 'faq') {
+      return <section key={blockKey} className="ps-block" aria-label={title || undefined}>{heading}
+        <div className="ps-faq">{items.map((item: any, i: number) => {
+          const obj = asObject(item);
+          return <details key={obj.id || i}>
+            <summary>{configText(obj, locale, ['question', 'title', 'label']) || textOf(item, locale)}</summary>
+            <p>{configText(obj, locale, ['answer', 'text', 'description', 'body'])}</p>
+          </details>;
+        })}</div></section>;
+    }
+    if (type === 'newsletter') {
+      return <section key={blockKey} className="ps-block ps-newsletter">{heading}{body && <p className="ps-muted">{body}</p>}
+        <form onSubmit={(event) => { event.preventDefault(); setNotice(locale === 'en' ? 'Thanks! Sign in to receive updates.' : 'شكراً لك! سجّل الدخول لتصلك التحديثات.'); }}>
+          <label className="ps-sr-only" htmlFor={`ps-news-${blockKey}`}>{locale === 'en' ? 'Email' : 'البريد الإلكتروني'}</label>
+          <input id={`ps-news-${blockKey}`} type="email" required placeholder={locale === 'en' ? 'you@example.com' : 'بريدك الإلكتروني'}/>
+          <button type="submit" className="ps-primary">{locale === 'en' ? 'Subscribe' : 'اشترك'}</button>
+        </form></section>;
+    }
+    if (type === 'custom_html' || !type) {
+      // Raw HTML is deliberately rendered as text; page config is never trusted markup.
+      const html = configText(config, locale, ['html', 'content', 'text', 'body']);
+      return <section key={blockKey} className="ps-block ps-custom">{heading}
+        <pre>{html || textOf(block.title, locale)}</pre>{renderCta(config)}</section>;
+    }
+    // Unknown but safe generic block: render whatever config provides.
+    return <section key={blockKey} className="ps-block ps-generic" data-block-type={type}>{heading}
+      {body && <p>{body}</p>}
+      {image && <img className="ps-generic-image" src={image} alt={title || ''} loading="lazy"/>}
+      {items.length > 0 && <ul>{items.map((item: any, i: number) => <li key={i}>{textOf(item, locale)}</li>)}</ul>}
+      {renderCta(config)}</section>;
+  };
+
+  const blocks = (Array.isArray(pageData?.blocks) ? pageData.blocks : [])
+    .filter((block: AnyRecord) => block && block.visible !== false)
+    .slice()
+    .sort((a: AnyRecord, b: AnyRecord) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
+
+  const displayGroups = useMemo(() => {
+    const groups: Record<string, AnyRecord[]> = {};
+    for (const row of detail?.display || []) {
+      const section = textOf(row.display_section, locale) || (locale === 'en' ? 'Details' : 'تفاصيل');
+      (groups[section] ||= []).push(row);
+    }
+    return groups;
+  }, [detail, locale]);
+
+  const filteredFacets = (bootstrap?.facets || []).slice().sort((a: AnyRecord, b: AnyRecord) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
+
+  const toggleFilter = (code: string, value: string) => {
+    setQuery((current) => {
+      const values = current.filters[code] || [];
+      const next = values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+      const filters = {...current.filters};
+      if (next.length) filters[code] = next; else delete filters[code];
+      return {...current, filters, offset: 0};
+    });
+  };
+
+  return <div className="ps-store" dir={dir} lang={locale}>
+    <a className="ps-skip-link" href="#ps-main">{locale === 'en' ? 'Skip to content' : 'تخطَّ إلى المحتوى'}</a>
+    <header className="ps-header">
+      <div className="ps-topbar">
+        <button type="button" className="ps-brand" onClick={goHome} aria-label={locale === 'en' ? 'Store home' : 'العودة للمتجر'}>
+          <span className="ps-brand-mark">M</span>
+          <span><b>{storeName || 'MEDNOVA'}</b>{slogan && <small>{slogan}</small>}</span>
+        </button>
+        <div className="ps-contact">
+          {address && <span><MapPin size={14}/>{address}</span>}
+          {phone && <a href={`tel:${phone}`}><Phone size={14}/>{phone}</a>}
+        </div>
+        <div className="ps-header-actions">
+          <form className="ps-search" role="search" onSubmit={(event) => {
+            event.preventDefault(); setQuery((current) => ({...current, q: searchDraft, offset: 0}));
+          }}>
+            <label className="ps-sr-only" htmlFor="ps-search">{locale === 'en' ? 'Search products' : 'ابحث عن منتجات'}</label>
+            <input id="ps-search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)}
+              placeholder={locale === 'en' ? 'Search by name or SKU…' : 'ابحث بالاسم أو رمز المنتج…'}/>
+            <button type="submit" aria-label={locale === 'en' ? 'Search' : 'بحث'}><Search size={17}/></button>
+          </form>
+          <button type="button" className="ps-cart-btn" onClick={() => setCartOpen(true)} aria-label={`${locale === 'en' ? 'Cart' : 'السلة'} (${cartCount})`}>
+            <ShoppingCart size={19}/><span>{cartCount}</span>
+          </button>
+          <a className="ps-login" href="/">{locale === 'en' ? 'Sign in' : 'تسجيل الدخول'}</a>
+        </div>
+      </div>
+      <nav className="ps-nav" aria-label={locale === 'en' ? 'Main navigation' : 'التنقل الرئيسي'}>
+        <button type="button" onClick={goHome}>{locale === 'en' ? 'Home' : 'الرئيسية'}</button>
+        {menuFor('header').map(menuNode)}
+      </nav>
+    </header>
+
+    {(loadingBoot || loadingPage) && <p className="ps-status" role="status">{locale === 'en' ? 'Loading store…' : 'جارٍ تحميل المتجر…'}</p>}
+    {notice && <p className="ps-status ps-status-warn" role="status">{notice}</p>}
+    {route.kind === 'preview' && <div className="ps-preview-banner">
+      <strong>{locale === 'en' ? 'Draft preview' : 'معاينة مسودة'}</strong>
+      <span>{locale === 'en' ? 'Expires' : 'تنتهي'} {pageData?.expiresAt ? new Date(pageData.expiresAt).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE') : (locale === 'en' ? 'soon' : 'قريباً')}</span>
+    </div>}
+
+    <main className="ps-main" id="ps-main">
+      {blocks.length > 0 && <div className="ps-blocks">{blocks.map(renderBlock)}</div>}
+      {!loadingPage && blocks.length === 0 && <section className="ps-intro">
+        <h1>{pageData?.page ? (locale === 'en' && textOf(pageData.page.title_en, 'en') ? textOf(pageData.page.title_en, 'en') : textOf(pageData.page.title, locale)) : (locale === 'en' ? 'Medical supplies catalog' : 'كتالوج المستلزمات الطبية')}</h1>
+        <p>{locale === 'en' ? 'Browse available products. Sign in to place your order.' : 'تصفح المنتجات المتاحة، ثم سجّل الدخول لإتمام طلبك.'}</p>
+      </section>}
+
+      <div className="ps-catalog-layout">
+        <aside className="ps-filters" aria-label={locale === 'en' ? 'Product filters' : 'تصفية المنتجات'}>
+          <h2>{locale === 'en' ? 'Filters' : 'التصفية'}</h2>
+          <label className="ps-field"><span>{locale === 'en' ? 'Category' : 'التصنيف'}</span>
+            <select value={query.categoryId} onChange={(event) => setQuery((current) => ({...current, categoryId: event.target.value, offset: 0}))}>
+              <option value="">{locale === 'en' ? 'All categories' : 'كل التصنيفات'}</option>
+              {chips.filter((chip) => chip.key === 'categoryId').map((chip) => <option key={chip.value} value={chip.value}>{chip.label}</option>)}
+            </select>
+          </label>
+          <label className="ps-field"><span>{locale === 'en' ? 'Product profile' : 'ملف المنتج'}</span>
+            <select value={query.profileCode} onChange={(event) => setQuery((current) => ({...current, profileCode: event.target.value, offset: 0}))}>
+              <option value="">{locale === 'en' ? 'All profiles' : 'كل الملفات'}</option>
+              {chips.filter((chip) => chip.key === 'profileCode').map((chip) => <option key={chip.value} value={chip.value}>{chip.label}</option>)}
+            </select>
+          </label>
+          <label className="ps-field"><span>{locale === 'en' ? 'Collection' : 'المجموعة'}</span>
+            <select value={query.collectionId} onChange={(event) => setQuery((current) => ({...current, collectionId: event.target.value, offset: 0}))}>
+              <option value="">{locale === 'en' ? 'All collections' : 'كل المجموعات'}</option>
+              {chips.filter((chip) => chip.key === 'collectionId').map((chip) => <option key={chip.value} value={chip.value}>{chip.label}</option>)}
+            </select>
+          </label>
+          {filteredFacets.map((facet: AnyRecord) => {
+            const code = String(facet.field_code || '');
+            if (!code) return null;
+            const label = textOf(facet.label, locale) || code;
+            const options = optionList(facet, locale);
+            const selected = query.filters[code] || [];
+            if (String(facet.input_type || '').toLowerCase().includes('select')) {
+              return <label className="ps-field" key={code}><span>{label}</span>
+                <select value={selected[0] || ''} onChange={(event) => setQuery((current) => {
+                  const filters = {...current.filters};
+                  if (event.target.value) filters[code] = [event.target.value]; else delete filters[code];
+                  return {...current, filters, offset: 0};
+                })}>
+                  <option value="">{locale === 'en' ? 'Any' : 'الكل'}</option>
+                  {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+              </label>;
+            }
+            return <fieldset className="ps-facet" key={code}>
+              <legend>{label}</legend>
+              {options.length ? options.map((option) => <label key={option.value} className="ps-check">
+                <input type="checkbox" checked={selected.includes(option.value)} onChange={() => toggleFilter(code, option.value)}/>
+                <span>{option.label}</span>
+              </label>) : <small className="ps-muted">—</small>}
+            </fieldset>;
+          })}
+          {(query.q || query.categoryId || query.profileCode || query.collectionId || serializeFilters(query.filters)) && <button type="button" className="ps-clear"
+            onClick={() => { setQuery((current) => ({...current, q: '', categoryId: '', profileCode: '', collectionId: '', filters: {}, offset: 0})); setSearchDraft(''); }}>
+            {locale === 'en' ? 'Clear filters' : 'مسح التصفية'}
+          </button>}
+        </aside>
+
+        <section className="ps-catalog" aria-label={locale === 'en' ? 'Products' : 'المنتجات'}>
+          <div className="ps-catalog-head">
+            <div><h2>{locale === 'en' ? 'Products' : 'المنتجات'}</h2>
+              <p role="status">{catalogLoading ? (locale === 'en' ? 'Loading…' : 'جارٍ التحميل…') : `${catalog.total} ${locale === 'en' ? 'products' : 'منتج'}`}</p></div>
+            <label className="ps-field ps-sort"><span>{locale === 'en' ? 'Sort by' : 'الترتيب'}</span>
+              <select value={query.sort} onChange={(event) => setQuery((current) => ({...current, sort: event.target.value, offset: 0}))}>
+                {SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="ps-chips">
+            {chips.map((chip) => {
+              const active = chip.key === 'page' ? route.slug === chip.value : String(query[chip.key as keyof CatalogState]) === chip.value;
+              return <button type="button" key={`${chip.key}-${chip.value}`} className={`ps-chip ${active ? 'on' : ''}`}
+                onClick={() => chip.key === 'page' ? navigateToPage(chip.value) : setQuery((current) => ({...current, [chip.key]: active ? '' : chip.value, offset: 0}))}>{chip.label}</button>;
+            })}
+          </div>
+          {catalogLoading ? <p className="ps-status" role="status">{locale === 'en' ? 'Loading products…' : 'جارٍ تحميل المنتجات…'}</p>
+            : catalog.items.length ? <div className="ps-product-grid">
+              {catalog.items.map((product) => <ProductCard key={product.id} product={product} locale={locale} currency={currency}
+                inCart={cart.find((line) => line.productId === product.id)?.quantity || 0} onOpen={setDetailId} onAdd={addToCart}/>)}
+            </div>
+              : <p className="ps-empty" role="status">{locale === 'en' ? 'No products match your filters.' : 'لا توجد منتجات تطابق التصفية المحددة.'}</p>}
+          {catalog.total > query.limit && <div className="ps-pagination">
+            <button type="button" disabled={query.offset === 0} onClick={() => setQuery((current) => ({...current, offset: Math.max(0, current.offset - current.limit)}))}>{locale === 'en' ? 'Previous' : 'السابق'}</button>
+            <span>{Math.floor(query.offset / query.limit) + 1} / {Math.ceil(catalog.total / query.limit)}</span>
+            <button type="button" disabled={query.offset + query.limit >= catalog.total}
+              onClick={() => setQuery((current) => ({...current, offset: current.offset + current.limit}))}>{locale === 'en' ? 'Next' : 'التالي'}</button>
+            <label className="ps-field"><span>{locale === 'en' ? 'Per page' : 'لكل صفحة'}</span>
+              <select value={query.limit} onChange={(event) => setQuery((current) => ({...current, limit: Number(event.target.value), offset: 0}))}>
+                {[12, 24, 48, 96].map((size) => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>
+          </div>}
+        </section>
+      </div>
+    </main>
+
+    <footer className="ps-footer">
+      <div><b>{storeName || 'MEDNOVA'}</b>{slogan && <p>{slogan}</p>}</div>
+      <div>{address && <span><MapPin size={13}/>{address}</span>}{phone && <a href={`tel:${phone}`}><Phone size={13}/>{phone}</a>}</div>
+      <nav>{menuFor('footer').map(menuNode)}</nav>
+      <small>© {new Date().getFullYear()} MEDNOVA</small>
+    </footer>
+
+    {detailId && <div className="ps-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetailId(''); }}>
+      <section className="ps-modal" role="dialog" aria-modal="true" aria-label={locale === 'en' ? 'Product details' : 'تفاصيل المنتج'}>
+        <button type="button" className="ps-close" onClick={() => setDetailId('')} aria-label={locale === 'en' ? 'Close details' : 'إغلاق التفاصيل'}><X size={19}/></button>
+        {detailError && <p role="status">{detailError}</p>}
+        {!detail && !detailError && <p role="status">{locale === 'en' ? 'Loading details…' : 'جارٍ تحميل التفاصيل…'}</p>}
+        {detail && <>
+          <h2>{locale === 'en' && textOf(detail.name_en, 'en') ? textOf(detail.name_en, 'en') : textOf(detail.name, locale)}</h2>
+          <div className="ps-detail-meta">
+            {normalizeImage(detail.main_image) && <img src={normalizeImage(detail.main_image)} alt=""/>}
+            <div><span className="ps-chip">{textOf(detail.category, locale)}</span><small dir="ltr">{textOf(detail.sku, locale)}</small>
+              <b>{money(detail.price, currency, locale)}</b>
+              <span>{locale === 'en' ? 'Available' : 'متاح'}: {Number(detail.available || 0).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</span>
+              <button type="button" className="ps-primary" disabled={Number(detail.available || 0) <= 0} onClick={() => addToCart(detail)}>
+                {locale === 'en' ? 'Add to cart' : 'أضف إلى السلة'}
+              </button>
+            </div>
+          </div>
+          {Object.entries(displayGroups).map(([section, rows]) => <section className="ps-detail-section" key={section}>
+            <h3>{section}</h3>
+            <dl>{rows.map((row: AnyRecord, index: number) => <React.Fragment key={`${row.field_code}-${index}`}>
+              <dt>{textOf(row.label, locale) || textOf(row.field_code, locale)}</dt>
+              <dd dir={String(row.value ?? '').startsWith('http') ? 'ltr' : undefined}>{textOf(row.value_label ?? row.value, locale) || '—'}</dd>
+            </React.Fragment>)}</dl>
+          </section>)}
+        </>}
+      </section>
+    </div>}
+
+    {cartOpen && <div className="ps-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCartOpen(false); }}>
+      <aside className="ps-drawer" role="dialog" aria-modal="true" aria-label={locale === 'en' ? 'Shopping cart' : 'سلة التسوق'}>
+        <div className="ps-drawer-head"><h2>{locale === 'en' ? 'Your cart' : 'سلتك'} ({cartCount})</h2>
+          <button type="button" className="ps-close" onClick={() => setCartOpen(false)} aria-label={locale === 'en' ? 'Close cart' : 'إغلاق السلة'}><X size={19}/></button></div>
+        {cart.length === 0 && <p className="ps-empty" role="status">{locale === 'en' ? 'Your cart is empty.' : 'سلتك فارغة.'}</p>}
+        <div className="ps-drawer-lines">{cart.map((line) => <div className="ps-drawer-line" key={line.productId}>
+          <div><b>{locale === 'en' && line.name?.length && /[a-zA-Z]/.test(line.name) ? line.name : line.name || line.sku || line.productId}</b>
+            <small dir="ltr">{line.sku || line.productId}</small><span>{money(line.price * line.quantity, currency, locale)}</span></div>
+          <div className="ps-qty">
+            <button type="button" onClick={() => changeQuantity(line.productId, line.quantity - 1)} aria-label={locale === 'en' ? 'Decrease quantity' : 'تقليل الكمية'}>−</button>
+            <input aria-label={locale === 'en' ? 'Quantity' : 'الكمية'} type="number" min={1} max={9999} value={line.quantity}
+              onChange={(event) => changeQuantity(line.productId, Number(event.target.value))}/>
+            <button type="button" onClick={() => changeQuantity(line.productId, line.quantity + 1)} aria-label={locale === 'en' ? 'Increase quantity' : 'زيادة الكمية'}>+</button>
+            <button type="button" className="ps-remove" onClick={() => removeLine(line.productId)} aria-label={locale === 'en' ? 'Remove item' : 'حذف الصنف'}><X size={14}/></button>
+          </div>
+        </div>)}</div>
+        <div className="ps-drawer-foot">
+          <div className="ps-subtotal"><span>{locale === 'en' ? 'Subtotal' : 'المجموع'}</span><b>{money(subtotal, currency, locale)}</b></div>
+          <button type="button" className="ps-checkout" disabled={!cart.length} onClick={() => { saveGuestCart(cart); window.location.assign('/'); }}>
+            {locale === 'en' ? 'Checkout after signing in' : 'إتمام الطلب بعد تسجيل الدخول'}
+          </button>
+          <p className="ps-muted">{locale === 'en' ? 'Prices are confirmed on the server after sign in.' : 'يُعاد تأكيد الأسعار من الخادم بعد تسجيل الدخول.'}</p>
+        </div>
+      </aside>
+    </div>}
+  </div>;
+}

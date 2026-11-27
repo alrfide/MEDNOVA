@@ -1,0 +1,330 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import http from 'node:http';
+import pg from 'pg';
+
+const BASE = (process.env.API_BASE_URL || 'http://localhost:4100').replace(/\/$/, '');
+const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+await db.connect();
+
+const parseCookie = (cookie, name) => {
+  const part = String(cookie || '').split(';').map((x) => x.trim()).find((x) => x.startsWith(`${name}=`));
+  return part ? decodeURIComponent(part.slice(name.length + 1)) : '';
+};
+const mergeCookies = (setCookies, previous = '') => {
+  const jar = new Map();
+  for (const part of String(previous).split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) jar.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
+  }
+  for (const line of setCookies || []) {
+    const pair = String(line).split(';')[0];
+    const i = pair.indexOf('=');
+    if (i < 0) continue;
+    const key = pair.slice(0, i).trim();
+    const value = pair.slice(i + 1).trim();
+    if (!value || /Max-Age=0/i.test(line)) jar.delete(key);
+    else jar.set(key, value);
+  }
+  return [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+};
+
+async function call(path, { method = 'GET', body, session, idem, headers = {} } = {}) {
+  const requestHeaders = { ...headers };
+  if (body !== undefined) requestHeaders['Content-Type'] = 'application/json; charset=utf-8';
+  if (session) {
+    if (session.cookie) requestHeaders.Cookie = session.cookie;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && session.csrf) requestHeaders['X-CSRF-Token'] = session.csrf;
+  }
+  if (idem) requestHeaders['Idempotency-Key'] = idem;
+  const response = await fetch(`${BASE}${path}`, {
+    method,
+    headers: requestHeaders,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const cookie = mergeCookies(response.headers.getSetCookie?.() || [], session?.cookie || '');
+  const text = await response.text();
+  let data = text;
+  try { data = text ? JSON.parse(text) : {}; } catch { /* plain text endpoint */ }
+  return { status: response.status, data, cookie, csrf: parseCookie(cookie, 'mednova_csrf') };
+}
+
+async function login(username, password) {
+  const result = await call('/auth/login', { method: 'POST', body: { username, password } });
+  assert.equal(result.status, 200, `login failed for ${username}: ${JSON.stringify(result.data)}`);
+  return { cookie: result.cookie, csrf: result.csrf, user: result.data.user };
+}
+
+const hashToken = (token) => createHash('sha256').update(String(token)).digest('hex');
+
+test('MEDNOVA integration: public storefront, safety and control plane', async (t) => {
+  const suffix = randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+  const cleanups = [];
+  const cleanup = (fn) => cleanups.push(fn);
+  let webhookServer;
+
+  try {
+    await t.test('health and metrics expose live counters', async () => {
+      const health = await call('/health');
+      assert.equal(health.status, 200);
+      assert.equal(health.data.database, 'connected');
+      const metrics = await call('/metrics');
+      assert.equal(metrics.status, 200);
+      assert.match(String(metrics.data), /mednova_requests_total/);
+    });
+
+    const admin = await login('admin', 'Admin@Mednova2026');
+    const buyer = await login('buyer', 'Buyer@Mednova2026');
+
+    await t.test('published-only pages, preview token hashing, revocation and expiry', async () => {
+      const slug = `test-page-${suffix.toLowerCase()}`;
+      const created = await call('/api/admin/pages', {
+        method: 'POST', session: admin,
+        body: { code: `TESTPAGE_${suffix}`, slug, title: 'صفحة اختبار', pageType: 'content' },
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.data));
+      const pageId = created.data.item.id;
+      const marker = `DRAFT_ONLY_${suffix}`;
+      const hasMarker = (blocks = []) => blocks.some((block) => {
+        const config = typeof block.config === 'string' ? JSON.parse(block.config) : (block.config || {});
+        return config.title === marker || config.ar?.title === marker || block.title === marker;
+      });
+      cleanup(() => db.query('DELETE FROM preview_tokens WHERE page_id=$1', [pageId]));
+      cleanup(() => db.query('DELETE FROM page_publications WHERE page_id=$1', [pageId]));
+      cleanup(() => db.query('DELETE FROM store_pages WHERE id=$1', [pageId]));
+
+      const block = await call(`/api/admin/pages/${pageId}/blocks`, {
+        method: 'POST', session: admin,
+        body: { blockType: 'hero', code: `HERO_${suffix}`, title: 'مسودة', config: { title: marker }, sortOrder: 0 },
+      });
+      assert.equal(block.status, 201, JSON.stringify(block.data));
+
+      const bootstrap = await call('/api/store/bootstrap');
+      assert.equal(bootstrap.status, 200);
+      assert.ok(!bootstrap.data.pages.some((page) => page.slug === slug), 'draft page leaked in bootstrap');
+      const draftRead = await call(`/api/store/pages/${slug}`);
+      assert.equal(draftRead.status, 404, 'draft page was served publicly');
+
+      const previewHeaders = { 'X-Test-Client': suffix.toLowerCase() };
+      const issued = await call(`/api/admin/pages/${pageId}/preview`, { method: 'POST', session: admin, body: {} });
+      assert.equal(issued.status, 200, JSON.stringify(issued.data));
+      const preview = await call(`/api/store/preview/${issued.data.token}`, { headers: previewHeaders });
+      assert.equal(preview.status, 200);
+      assert.equal(preview.data.preview, true);
+      assert.ok(hasMarker(preview.data.blocks), 'preview did not expose draft block config');
+
+      const stored = await db.query('SELECT token,revoked_at FROM preview_tokens WHERE token=$1', [hashToken(issued.data.token)]);
+      assert.equal(stored.rowCount, 1, 'raw preview token was persisted instead of its hash');
+      assert.equal(stored.rows[0].token, hashToken(issued.data.token));
+
+      await db.query("UPDATE preview_tokens SET expires_at=now()-interval '1 minute' WHERE token=$1", [hashToken(issued.data.token)]);
+      const expired = await call(`/api/store/preview/${issued.data.token}`, { headers: previewHeaders });
+      assert.equal(expired.status, 404);
+
+      const issued2 = await call(`/api/admin/pages/${pageId}/preview`, { method: 'POST', session: admin, body: {} });
+      assert.equal(issued2.status, 200);
+      const publish = await call(`/api/admin/pages/${pageId}/publish`, { method: 'POST', session: admin, body: {} });
+      assert.equal(publish.status, 200, JSON.stringify(publish.data));
+      const revoked = await call(`/api/store/preview/${issued2.data.token}`, { headers: previewHeaders });
+      assert.equal(revoked.status, 404, 'preview token survived publishing');
+      const published = await call(`/api/store/pages/${slug}`);
+      assert.equal(published.status, 200, 'published page could not be read');
+      assert.ok(hasMarker(published.data.blocks), 'published snapshot did not expose block config');
+    });
+
+    await t.test('public visibility flag is controlled from the admin panel', async () => {
+      const before = await call('/api/store/bootstrap');
+      const wasVisible = before.data.settings.some((item) => item.key === 'store_slogan');
+      const next = !wasVisible;
+      const saved = await call('/api/admin/settings/store_slogan', {
+        method: 'PUT', session: admin, body: { publicVisible: next },
+      });
+      assert.equal(saved.status, 200, JSON.stringify(saved.data));
+      cleanup(() => call('/api/admin/settings/store_slogan', {
+        method: 'PUT', session: admin, body: { publicVisible: wasVisible },
+      }));
+      const after = await call('/api/store/bootstrap');
+      assert.equal(after.data.settings.some((item) => item.key === 'store_slogan'), next);
+    });
+
+    await t.test('block content is localized by the active sales channel', async () => {
+      const channelCode = `TESTEN_${suffix}`;
+      const channel = await call('/api/admin/channels', {
+        method: 'POST', session: admin,
+        body: { code: channelCode, name: 'قناة اختبار إنجليزية', kind: 'web', locale: 'en', currency: 'USD', active: true },
+      });
+      assert.equal(channel.status, 201, JSON.stringify(channel.data));
+      cleanup(() => call(`/api/admin/channels/${channel.data.item.id}`, { method: 'DELETE', session: admin }));
+
+      const slug = `i18n-page-${suffix.toLowerCase()}`;
+      const created = await call('/api/admin/pages', {
+        method: 'POST', session: admin,
+        body: { code: `I18N_${suffix}`, slug, title: 'صفحة ثنائية اللغة', pageType: 'content' },
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.data));
+      const pageId = created.data.item.id;
+      cleanup(() => db.query('DELETE FROM page_publications WHERE page_id=$1', [pageId]));
+      cleanup(() => db.query('DELETE FROM store_pages WHERE id=$1', [pageId]));
+
+      const block = await call(`/api/admin/pages/${pageId}/blocks`, {
+        method: 'POST', session: admin,
+        body: {
+          blockType: 'hero', code: `HERO_I18N_${suffix}`, sortOrder: 0,
+          config: { title: { ar: 'عنوان عربي', en: 'English title' }, text: { ar: 'نص عربي', en: 'English copy' } },
+        },
+      });
+      assert.equal(block.status, 201, JSON.stringify(block.data));
+      const published = await call(`/api/admin/pages/${pageId}/publish`, { method: 'POST', session: admin, body: {} });
+      assert.equal(published.status, 200, JSON.stringify(published.data));
+
+      const arabic = await call(`/api/store/pages/${slug}?channel=WEB`);
+      const english = await call(`/api/store/pages/${slug}?channel=${channelCode}`);
+      assert.equal(arabic.status, 200, JSON.stringify(arabic.data));
+      assert.equal(english.status, 200, JSON.stringify(english.data));
+      assert.equal(arabic.data.channel.locale, 'ar');
+      assert.equal(english.data.channel.locale, 'en');
+      const cfgOf = (payload) => payload.blocks.find((b) => b.code === `HERO_I18N_${suffix}`).config;
+      assert.equal(cfgOf(arabic.data).title.ar, 'عنوان عربي');
+      assert.equal(cfgOf(english.data).title.en, 'English title');
+      assert.notEqual(cfgOf(arabic.data).title.ar, cfgOf(english.data).title.en);
+    });
+
+    await t.test('sellable stock view excludes unsafe batches and matches both catalogs', async () => {
+      const unsafe = await db.query(`SELECT count(*)::int AS c FROM vw_sellable_stock
+        WHERE expiry_date<CURRENT_DATE OR batch_status<>'active' OR quality_status<>'available'`);
+      assert.equal(unsafe.rows[0].c, 0, 'unsafe batch appeared in sellable stock');
+
+      const buyerCatalog = await call('/api/db/store/catalog', { session: buyer });
+      assert.equal(buyerCatalog.status, 200, JSON.stringify(buyerCatalog.data));
+      const candidate = (buyerCatalog.data.items || []).find((item) => Number(item.available) > 0 && item.price !== null);
+      assert.ok(candidate, 'no sellable product available for comparison');
+      const publicCatalog = await call(`/api/store/products?q=${encodeURIComponent(candidate.sku)}`);
+      assert.equal(publicCatalog.status, 200);
+      const publicItem = publicCatalog.data.items.find((item) => item.id === candidate.id);
+      assert.ok(publicItem, 'public catalog did not return the sellable product');
+      assert.equal(Number(publicItem.available), Number(candidate.available));
+    });
+
+    await t.test('channel price list is used by the public store', async () => {
+      const buyerCatalog = await call('/api/db/store/catalog', { session: buyer });
+      const product = buyerCatalog.data.items.find((item) => item.price !== null);
+      assert.ok(product, 'no priced product available');
+      const priceListId = randomUUID();
+      const listCode = `PL${suffix}`;
+      await db.query('INSERT INTO price_lists(id,code,name,currency) VALUES($1,$2,$3,$4)', [priceListId, listCode, `Test ${suffix}`, 'YER']);
+      cleanup(() => db.query('DELETE FROM price_lists WHERE id=$1', [priceListId]));
+      const testPrice = Number(product.price) + 137.5;
+      await db.query('INSERT INTO product_prices(product_id,price_list_id,price,valid_from) VALUES($1,$2,$3,CURRENT_DATE)', [product.id, priceListId, testPrice]);
+      cleanup(() => db.query('DELETE FROM product_prices WHERE price_list_id=$1', [priceListId]));
+
+      const channelCode = `TEST${suffix}`;
+      const channel = await call('/api/admin/channels', {
+        method: 'POST', session: admin,
+        body: { code: channelCode, name: `Test ${suffix}`, priceListId },
+      });
+      assert.equal(channel.status, 201, JSON.stringify(channel.data));
+      cleanup(() => db.query('DELETE FROM store_channels WHERE id=$1', [channel.data.item.id]));
+
+      const priced = await call(`/api/store/products?channel=${channelCode}&q=${encodeURIComponent(product.sku)}`);
+      assert.equal(priced.status, 200);
+      const item = priced.data.items.find((entry) => entry.id === product.id);
+      assert.ok(item, 'priced product missing from channel response');
+      assert.equal(Number(item.price), testPrice);
+      assert.equal(item.price_source, 'channel_price_list');
+    });
+
+    await t.test('buyer checkout can read active warehouses', async () => {
+      const warehouses = await call('/api/db/store/checkout/warehouses', { session: buyer });
+      assert.equal(warehouses.status, 200, JSON.stringify(warehouses.data));
+      assert.ok(Array.isArray(warehouses.data.items));
+      assert.ok(warehouses.data.items.length > 0);
+    });
+
+    await t.test('store order idempotency key replays one order', async () => {
+      const users = await db.query("SELECT id FROM app_users WHERE username='buyer' LIMIT 1");
+      const buyerUserId = users.rows[0]?.id || buyer.user.id;
+      let orgId = (await db.query('SELECT organization_id FROM user_organizations WHERE user_id=$1 LIMIT 1', [buyerUserId])).rows[0]?.organization_id;
+      if (!orgId) {
+        const org = await db.query("INSERT INTO organizations(name,type,registration_no) VALUES($1,'pharmacy',$2) RETURNING id",
+          [`Test Buyer ${suffix}`, suffix]);
+        orgId = org.rows[0].id;
+        await db.query('INSERT INTO user_organizations(user_id,organization_id) VALUES($1,$2)', [buyerUserId, orgId]);
+        cleanup(async () => {
+          await db.query('DELETE FROM user_organizations WHERE user_id=$1 AND organization_id=$2', [buyerUserId, orgId]);
+          await db.query('DELETE FROM organizations WHERE id=$1', [orgId]);
+        });
+      }
+      const warehouses = await call('/api/db/store/checkout/warehouses', { session: buyer });
+      const warehouseId = warehouses.data.items[0].id;
+      const catalog = await call('/api/db/store/catalog', { session: buyer });
+      const item = catalog.data.items.find((entry) => Number(entry.available) > 0 && entry.price !== null);
+      assert.ok(item, 'no orderable product available');
+      const key = `ITEST-${suffix}`;
+      const body = { warehouseId, lines: [{ productId: item.id, enteredQuantity: 1 }] };
+      const first = await call('/api/db/store/orders', { method: 'POST', session: buyer, body, idem: key });
+      assert.equal(first.status, 201, JSON.stringify(first.data));
+      const orderId = first.data.order.id;
+      cleanup(async () => {
+        await db.query('DELETE FROM sales_order_reservations WHERE order_id=$1', [orderId]);
+        await db.query('DELETE FROM sales_order_lines WHERE order_id=$1', [orderId]);
+        await db.query('DELETE FROM sales_orders WHERE id=$1', [orderId]);
+        await db.query('DELETE FROM idempotency_keys WHERE key=$1', [key]);
+      });
+      const replay = await call('/api/db/store/orders', { method: 'POST', session: buyer, body, idem: key });
+      assert.equal(replay.status, 200, JSON.stringify(replay.data));
+      assert.equal(replay.data.order.id, orderId);
+      const count = await db.query('SELECT count(*)::int AS c FROM sales_orders WHERE order_no=$1', [first.data.order.order_no]);
+      assert.equal(count.rows[0].c, 1);
+    });
+
+    await t.test('webhook worker signs and delivers queued jobs', async () => {
+      const received = [];
+      webhookServer = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', () => {
+          received.push({ headers: req.headers, body });
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('ok');
+        });
+      });
+      await new Promise((resolve) => webhookServer.listen(0, '127.0.0.1', resolve));
+      const port = webhookServer.address().port;
+      const event = `test.event_${suffix.toLowerCase()}`;
+      const secret = `whsec_${suffix}`;
+      const hook = await call('/api/admin/webhooks', {
+        method: 'POST', session: admin,
+        body: { name: `Test ${suffix}`, url: `http://127.0.0.1:${port}/hook`, events: [event], secret },
+      });
+      assert.equal(hook.status, 201, JSON.stringify(hook.data));
+      cleanup(async () => {
+        await db.query('DELETE FROM webhooks WHERE id=$1', [hook.data.item.id]);
+        if (webhookServer) await new Promise((resolve) => webhookServer.close(resolve));
+      });
+      const job = await call('/api/admin/jobs', {
+        method: 'POST', session: admin, body: { kind: event, payload: { hello: 'world' } },
+      });
+      assert.equal(job.status, 201, JSON.stringify(job.data));
+      cleanup(() => db.query('DELETE FROM admin_jobs WHERE id=$1', [job.data.item.id]));
+
+      const run = await call('/api/admin/jobs/run', { method: 'POST', session: admin, body: {} });
+      assert.equal(run.status, 200, JSON.stringify(run.data));
+      assert.ok(run.data.processed >= 1, 'worker did not claim the queued job');
+      assert.equal(received.length, 1, 'webhook was not delivered');
+      const expected = createHmac('sha256', secret).update(received[0].body).digest('hex');
+      assert.equal(received[0].headers['x-mednova-signature'], `sha256=${expected}`);
+    });
+
+    await t.test('invalid preview tokens are rate limited per caller', async () => {
+      const headers = { 'X-Test-Client': `limit-${suffix.toLowerCase()}` };
+      let last;
+      for (let i = 0; i < 11; i += 1) last = await call(`/api/store/preview/${'b'.repeat(48)}`, { headers });
+      assert.equal(last.status, 429, 'preview token limiter did not engage');
+    });
+  } finally {
+    for (const fn of cleanups.reverse()) await fn().catch(() => {});
+    if (webhookServer?.listening) await new Promise((resolve) => webhookServer.close(resolve));
+    await db.end();
+  }
+});

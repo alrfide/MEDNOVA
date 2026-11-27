@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { pool } from './pool.js';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const migrations=[
@@ -22,21 +23,42 @@ const migrations=[
   {version:'016_product_profiles',file:path.resolve(here,'../../migrations/016_product_profiles.sql')},
   {version:'017_admin_control_plane',file:path.resolve(here,'../../migrations/017_admin_control_plane.sql')},
   {version:'018_fix_page_block_unique',file:path.resolve(here,'../../migrations/018_fix_page_block_unique.sql')},
-  {version:'019_public_storefront_settings',file:path.resolve(here,'../../migrations/019_public_storefront_settings.sql')}
+  {version:'019_public_storefront_settings',file:path.resolve(here,'../../migrations/019_public_storefront_settings.sql')},
+  {version:'020_secure_preview_tokens',file:path.resolve(here,'../../migrations/020_secure_preview_tokens.sql')},
+  {version:'021_sellable_stock_view',file:path.resolve(here,'../../migrations/021_sellable_stock_view.sql')},
+  {version:'022_idempotency_keys',file:path.resolve(here,'../../migrations/022_idempotency_keys.sql')}
 ];
 export async function migrate(){
  if(!pool) throw new Error('DATABASE_NOT_CONFIGURED');
  const client=await pool.connect(); const applied:string[]=[];
+ let locked=false;
  try {
+  // Session-level advisory lock: two API instances cannot apply the same
+  // migration at the same time during a rolling start.
+  await client.query("SELECT pg_advisory_lock(hashtext('mednova_schema_migrations'))");
+  locked=true;
   await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
+  await client.query('ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text');
+  const known=new Map<string,string|null>((await client.query('SELECT version,checksum FROM schema_migrations')).rows.map((r:any)=>[String(r.version),r.checksum??null]));
   for(const item of migrations){
+   const sql=await fs.readFile(item.file,'utf8');
+   const checksum=createHash('sha256').update(sql).digest('hex');
+   const previous=known.get(item.version);
+   if(previous && previous!==checksum) throw new Error(`MIGRATION_CHECKSUM_MISMATCH:${item.version}`);
    await client.query('BEGIN');
    try {
     const exists=await client.query('SELECT version FROM schema_migrations WHERE version=$1',[item.version]);
-    if(exists.rowCount===0){const sql=await fs.readFile(item.file,'utf8');await client.query(sql.replace(/^BEGIN;\s*/,'').replace(/\s*COMMIT;\s*$/,''));await client.query('INSERT INTO schema_migrations(version) VALUES ($1)',[item.version]);applied.push(item.version);}
+    if(exists.rowCount===0){
+     await client.query(sql.replace(/^BEGIN;\s*/,'').replace(/\s*COMMIT;\s*$/,''));
+     await client.query('INSERT INTO schema_migrations(version,checksum) VALUES ($1,$2)',[item.version,checksum]);
+     applied.push(item.version);
+    }
     await client.query('COMMIT');
    } catch(error){await client.query('ROLLBACK');throw error;}
   }
   return {applied,latest:migrations.at(-1)?.version};
- } finally {client.release();}
+ } finally {
+  if(locked) await client.query("SELECT pg_advisory_unlock(hashtext('mednova_schema_migrations'))").catch(()=>{});
+  client.release();
+ }
 }

@@ -2,6 +2,7 @@
 // Pages are served from published snapshots; drafts are never exposed. The only
 // exception is a time-limited preview token issued by an admin.
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 
 const uuid = z.string().uuid();
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -11,8 +12,36 @@ const parseJ = (value) => {
   try { return JSON.parse(value); } catch { return {}; }
 };
 const scalar = (value) => (value !== null && typeof value === 'object' ? JSON.stringify(value) : value);
+const hashPreviewToken = (token) => createHash('sha256').update(String(token)).digest('hex');
 
 export function registerStorefrontRoutes({ app, query }) {
+  // Per-token failed-attempt limiter (in-process). The global API limiter still applies.
+  const previewAttempts = new Map();
+  // Key by caller IP, not by guessed token: an attacker can vary the token freely.
+  // A non-production test scope keeps repeated test runs isolated without
+  // allowing clients to bypass the limiter with a spoofable header in production.
+  const attemptKey = (req) => {
+    const ip = String(req.ip || req.headers['x-forwarded-for'] || 'local').slice(0, 80);
+    const scope = process.env.NODE_ENV === 'production'
+      ? ''
+      : String(req.headers['x-test-client'] || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+    return `${ip}:${scope}`;
+  };
+  const tooManyAttempts = (key) => {
+    const now = Date.now();
+    const entry = previewAttempts.get(key);
+    if (!entry || entry.until < now) { previewAttempts.delete(key); return false; }
+    return entry.count >= 10;
+  };
+  const noteFailedAttempt = (key) => {
+    const now = Date.now();
+    const entry = previewAttempts.get(key);
+    if (!entry || entry.until < now) previewAttempts.set(key, { count: 1, until: now + 15 * 60_000 });
+    else entry.count += 1;
+    if (previewAttempts.size > 5000) {
+      for (const [k, v] of previewAttempts) if (v.until < now) previewAttempts.delete(k);
+    }
+  };
   const guarded = (handler) => async (req, res, next) => {
     try { await handler(req, res, next); }
     catch (e) {
@@ -23,8 +52,23 @@ export function registerStorefrontRoutes({ app, query }) {
   const publicChannel = (row) => ({
     code: row?.code || 'WEB', name: row?.name || 'متجر MEDNOVA', nameEn: row?.name_en || 'MEDNOVA Store',
     kind: row?.kind || 'web', currency: row?.currency || 'YER', locale: row?.locale || 'ar',
-    domain: row?.domain || null, settings: parseJ(row?.settings),
+    domain: row?.domain || null, priceListId: row?.price_list_id || null, settings: parseJ(row?.settings),
   });
+
+  // Channel price lists override the base price without changing product data.
+  const applyChannelPrices = async (channel, items) => {
+    const listId = channel?.price_list_id || channel?.priceListId;
+    if (!listId || !items.length) return items.map((item) => ({ ...item, price_source: 'base_price' }));
+    const ids = [...new Set(items.map((item) => item.id))];
+    const rows = (await query(`SELECT DISTINCT ON (product_id) product_id,price FROM product_prices
+      WHERE price_list_id=$1 AND product_id=ANY($2::uuid[]) AND organization_id IS NULL
+        AND (valid_from IS NULL OR valid_from<=CURRENT_DATE) AND (valid_to IS NULL OR valid_to>=CURRENT_DATE)
+      ORDER BY product_id,valid_from DESC NULLS LAST`, [listId, ids])).rows;
+    const byId = new Map(rows.map((row) => [String(row.product_id), Number(row.price)]));
+    return items.map((item) => byId.has(String(item.id))
+      ? { ...item, price: byId.get(String(item.id)), price_source: 'channel_price_list' }
+      : { ...item, price_source: 'base_price' });
+  };
 
   const channelById = async (id) => id
     ? (await query('SELECT * FROM store_channels WHERE active=true AND id=$1', [id])).rows[0] || null
@@ -124,10 +168,9 @@ export function registerStorefrontRoutes({ app, query }) {
     LEFT JOIN categories c ON c.id=p.category_id
     LEFT JOIN product_profiles pr ON pr.id=p.profile_id
     LEFT JOIN LATERAL (SELECT price FROM product_prices WHERE product_id=p.id AND organization_id IS NULL
-      ORDER BY valid_from DESC NULLS LAST LIMIT 1) base ON true
-    LEFT JOIN LATERAL (SELECT SUM(sb.quantity-sb.reserved) AS available FROM stock_balances sb
-      JOIN batches b ON b.id=sb.batch_id WHERE b.product_id=p.id AND b.status='active'
-      AND (b.expiry_date IS NULL OR b.expiry_date>=CURRENT_DATE) AND sb.quality_status='available') stock ON true`;
+      AND (price_list_id IS NULL OR price_list_id IN (SELECT id FROM price_lists WHERE code='BASE' AND active=true))
+      ORDER BY (price_list_id IS NOT NULL) DESC,valid_from DESC NULLS LAST LIMIT 1) base ON true
+    LEFT JOIN vw_sellable_stock_by_product stock ON stock.product_id=p.id`;
 
   // ---------------------------------------------------------------------------
   // Bootstrap: everything the public shell needs, already filtered by channel
@@ -172,8 +215,14 @@ export function registerStorefrontRoutes({ app, query }) {
   // Preview — consumes the token issued by the admin control center
   // ---------------------------------------------------------------------------
   app.get('/api/store/preview/:token', guarded(async (req, res) => {
-    const token = (await query('SELECT * FROM preview_tokens WHERE token=$1 AND expires_at>now()', [req.params.token])).rows[0];
-    if (!token) return fail(res, 404, 'PREVIEW_EXPIRED');
+    const raw = String(req.params.token || '');
+    if (!/^[a-f0-9]{32,128}$/i.test(raw)) return fail(res, 404, 'PREVIEW_EXPIRED');
+    const hash = hashPreviewToken(raw);
+    const key = attemptKey(req);
+    if (tooManyAttempts(key)) return fail(res, 429, 'TOO_MANY_PREVIEW_ATTEMPTS');
+    const token = (await query('SELECT * FROM preview_tokens WHERE token=$1 AND revoked_at IS NULL AND expires_at>now()', [hash])).rows[0];
+    if (!token) { noteFailedAttempt(key); return fail(res, 404, 'PREVIEW_EXPIRED'); }
+    previewAttempts.delete(key);
     const page = (await query('SELECT * FROM store_pages WHERE id=$1', [token.page_id])).rows[0];
     if (!page) return fail(res, 404, 'PAGE_NOT_FOUND');
     const [blocks, menus, channel] = await Promise.all([
@@ -206,7 +255,8 @@ export function registerStorefrontRoutes({ app, query }) {
     const order = sortMap[String(req.query.sort || 'name')] || 'p.name';
     const count = (await query(`SELECT count(*)::int AS c FROM products p
       LEFT JOIN product_profiles pr ON pr.id=p.profile_id WHERE ${where.join(' AND ')}`, [...params])).rows[0].c;
-    const items = (await query(`${productSelect} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${add(limit)} OFFSET ${add(offset)}`, params)).rows;
+    const rawItems = (await query(`${productSelect} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${add(limit)} OFFSET ${add(offset)}`, params)).rows;
+    const items = await applyChannelPrices(channel, rawItems);
     res.json({ items, total: Number(count), limit, offset, channel: publicChannel(channel) });
   }));
 
@@ -223,6 +273,7 @@ export function registerStorefrontRoutes({ app, query }) {
         ORDER BY (o.channel_id IS NOT NULL) DESC LIMIT 1) o ON true
       WHERE d.product_id=$1 AND COALESCE(o.visible,true)=true
       ORDER BY COALESCE(o.sort_order,d.field_sort),d.field_code`, [req.params.id, channel?.id || null])).rows;
-    res.json({ item: { ...row, display }, channel: publicChannel(channel) });
+    const [item] = await applyChannelPrices(channel, [row]);
+    res.json({ item: { ...item, display }, channel: publicChannel(channel) });
   }));
 }

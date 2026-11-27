@@ -244,7 +244,10 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
       setSettingsDraft(Object.fromEntries((data.items || []).map((item: any) => {
         const value = item.value;
         const text = typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
-        return [item.key, item.value_type === 'boolean' ? value === true || text === 'true' : text];
+        return [item.key, {
+          value: item.value_type === 'boolean' ? value === true || text === 'true' : text,
+          publicVisible: item.public_visible === true || item.public_visible === 'true',
+        }];
       })));
     }).catch(() => {});
     if (module === 'pages') void apiRequest('/api/admin/pages').then((data: any) => setPages(data.items || [])).catch(() => {});
@@ -278,13 +281,25 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
     setBusy(true);
     try {
       const values: Record<string, any> = {};
+      const flags: Record<string, boolean> = {};
       for (const item of settings) {
-        const value = settingsDraft[item.key];
+        const draft = settingsDraft[item.key] ?? {};
+        const value = typeof draft === 'object' && draft !== null ? draft.value : draft;
         values[item.key] = item.value_type === 'boolean' ? !!value
           : item.value_type === 'number' ? Number(value || 0)
             : item.value_type === 'json' ? tryJson(value) : value;
+        flags[item.key] = typeof draft === 'object' && draft !== null
+          ? !!draft.publicVisible : item.public_visible === true;
       }
       await apiRequest('/api/admin/settings/bulk', { method: 'POST', body: { values } });
+      // Bulk saves values only; visibility flags are audited individually.
+      for (const item of settings) {
+        if (flags[item.key] !== (item.public_visible === true)) {
+          await apiRequest(`/api/admin/settings/${encodeURIComponent(item.key)}`, {
+            method: 'PUT', body: { publicVisible: flags[item.key] },
+          });
+        }
+      }
       notify('تم حفظ الإعدادات العامة');
       bump();
     } catch (e: any) { notify('تعذر حفظ الإعدادات: ' + e.message); }
@@ -607,19 +622,28 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
               const options: Options = Array.isArray(item.options) && item.options.length
                 ? item.options.map((option: any) => typeof option === 'object' ? [String(option.value), String(option.label)] : [String(option), String(option)])
                 : [['ar', 'العربية'], ['en', 'English']];
-              return <label key={item.key}>{item.label}<small>{item.key}</small>
-                {item.value_type === 'boolean'
-                  ? <input type="checkbox" checked={!!settingsDraft[item.key]} onChange={(e) => setSettingsDraft({ ...settingsDraft, [item.key]: e.target.checked })} />
-                  : item.value_type === 'number'
-                    ? <input type="number" value={settingsDraft[item.key] ?? 0} onChange={(e) => setSettingsDraft({ ...settingsDraft, [item.key]: e.target.value })} />
-                    : item.value_type === 'select'
-                      ? <select value={settingsDraft[item.key] ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, [item.key]: e.target.value })}>
-                        {options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                      </select>
-                      : item.value_type === 'json'
-                        ? <textarea rows={2} dir="ltr" value={jsonText(settingsDraft[item.key])} onChange={(e) => setSettingsDraft({ ...settingsDraft, [item.key]: e.target.value })} />
-                        : <input type="text" value={settingsDraft[item.key] ?? ''} onChange={(e) => setSettingsDraft({ ...settingsDraft, [item.key]: e.target.value })} />}
-              </label>;
+              const draft = settingsDraft[item.key] ?? { value: '', publicVisible: false };
+              const setValue = (value: any) => setSettingsDraft((current) => ({ ...current, [item.key]: { ...draft, value } }));
+              const setPublic = (publicVisible: boolean) => setSettingsDraft((current) => ({ ...current, [item.key]: { ...draft, publicVisible } }));
+              return <div className="ac-setting-field" key={item.key}>
+                <label>{item.label}<small>{item.key}</small>
+                  {item.value_type === 'boolean'
+                    ? <input type="checkbox" checked={!!draft.value} onChange={(e) => setValue(e.target.checked)} />
+                    : item.value_type === 'number'
+                      ? <input type="number" value={draft.value ?? 0} onChange={(e) => setValue(e.target.value)} />
+                      : item.value_type === 'select'
+                        ? <select value={draft.value ?? ''} onChange={(e) => setValue(e.target.value)}>
+                          {options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        </select>
+                        : item.value_type === 'json'
+                          ? <textarea rows={2} dir="ltr" value={jsonText(draft.value)} onChange={(e) => setValue(e.target.value)} />
+                          : <input type="text" value={draft.value ?? ''} onChange={(e) => setValue(e.target.value)} />}
+                </label>
+                <label className="ac-public-flag" title="Public storefront / المتجر العام">
+                  <input type="checkbox" checked={!!draft.publicVisible} onChange={(e) => setPublic(e.target.checked)} />
+                  <span>عرض للمتجر العام</span>
+                </label>
+              </div>;
             })}</div>
           </div>)}
         </>}

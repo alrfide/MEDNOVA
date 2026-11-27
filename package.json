@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "concurrently -n WEB,API -c blue,green \"npm:dev --workspace apps/web\" \"npm:dev --workspace apps/api\"",
     "build": "npm run build --workspace apps/web && npm run build --workspace apps/api",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs && npm test --workspace apps/api"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

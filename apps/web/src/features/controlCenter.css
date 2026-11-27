@@ -42,6 +42,10 @@
   width:100%;border:1px solid #cfdde6;border-radius:8px;padding:8px 9px;font-size:12px;color:#123b55;background:#fff;outline:0}
 .ac-form-grid input:focus,.ac-form-grid select:focus,.ac-form-grid textarea:focus,.ac-picker-search:focus{border-color:#18b9b0;box-shadow:0 0 0 3px rgba(24,185,176,.1)}
 .ac-form-grid input[type=checkbox]{width:16px;height:16px;accent-color:#18b9b0}
+.ac-form-grid .ac-setting-field{display:grid;gap:5px;align-content:end}
+.ac-form-grid .ac-setting-field>label{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:600;color:#405b6b}
+.ac-form-grid .ac-public-flag{flex-direction:row;align-items:center;gap:7px;font-weight:500;color:#547185;cursor:pointer}
+.ac-form-grid .ac-public-flag input{margin:0;flex:0 0 auto}
 .ac-form-grid textarea{direction:ltr;text-align:left;font-family:tahoma,Arial,sans-serif;resize:vertical}
 .ac-file{padding:6px!important;border-style:dashed!important}
 .ac-form-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
