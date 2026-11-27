@@ -26,7 +26,7 @@ test('purchase line snapshots selected unit and server-calculated stock quantity
 
 test('sale line uses base quantity but preserves entered quantity', async () => {
   const client = mockClient(allowedUnit);
-  await insertOrderLines(client, { kind: 'sale', orderId: 'so-1', lines: [{ productId: 'p-1', enteredQuantity: 3, unitPrice: 100 }] });
+  await insertOrderLines(client, { kind: 'sale', tenantId: '33333333-3333-4333-8333-333333333333', orderId: 'so-1', lines: [{ productId: 'p-1', enteredQuantity: 3, unitPrice: 100 }] });
   assert.equal(client.calls[1].params[2], 36);
   assert.equal(client.calls[1].params[5], 3);
   assert.match(client.calls[1].sql, /sales_order_lines/);
@@ -34,12 +34,12 @@ test('sale line uses base quantity but preserves entered quantity', async () => 
 
 test('rejects a unit disabled for sale', async () => {
   const client = mockClient({ ...allowedUnit, allow_sale: false });
-  await assert.rejects(() => insertOrderLines(client, { kind: 'sale', orderId: 'so-1', lines: [{ productId: 'p-1', quantity: 1, unitPrice: 5 }] }), { message: 'UNIT_NOT_ALLOWED_FOR_SALE' });
+  await assert.rejects(() => insertOrderLines(client, { kind: 'sale', tenantId: '33333333-3333-4333-8333-333333333333', orderId: 'so-1', lines: [{ productId: 'p-1', quantity: 1, unitPrice: 5 }] }), { message: 'UNIT_NOT_ALLOWED_FOR_SALE' });
 });
 
 test('rejects missing unit configuration and invalid price', async () => {
   const client = mockClient(null);
   await assert.rejects(() => insertOrderLines(client, { kind: 'purchase', orderId: 'po-1', lines: [{ productId: 'p-1', quantity: 1, unitCost: 2 }] }), { message: 'PRODUCT_BASE_UNIT_NOT_CONFIGURED' });
   const client2 = mockClient(allowedUnit);
-  await assert.rejects(() => insertOrderLines(client2, { kind: 'sale', orderId: 'so-1', lines: [{ productId: 'p-1', quantity: 1, unitPrice: -1 }] }), { message: 'LINE_PRICE_INVALID' });
+  await assert.rejects(() => insertOrderLines(client2, { kind: 'sale', tenantId: '33333333-3333-4333-8333-333333333333', orderId: 'so-1', lines: [{ productId: 'p-1', quantity: 1, unitPrice: -1 }] }), { message: 'LINE_PRICE_INVALID' });
 });

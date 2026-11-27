@@ -65,7 +65,11 @@ function serveStatic(req, res) {
 
 http.createServer((req, res) => {
   const p = req.url || '/';
-  if (p.startsWith('/api/') || p.startsWith('/auth/') || p === '/health') return proxy(req, res);
+  const seoPath = p === '/store' || p.startsWith('/store?') || p.startsWith('/store/page/')
+    || p === '/robots.txt' || p === '/sitemap.xml';
+  const proxyPath = p.startsWith('/api/') || p.startsWith('/auth/') || p.startsWith('/uploads/')
+    || p === '/health' || p === '/metrics' || seoPath;
+  if (proxyPath) return proxy(req, res);
   return serveStatic(req, res);
 }).listen(PUBLIC_PORT, () => {
   console.log('MEDNOVA Hostinger entry listening on', PUBLIC_PORT, '-> API on', API_PORT);

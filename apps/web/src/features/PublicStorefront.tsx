@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Globe2, Heart, Languages, LayoutDashboard, MapPin, Package, Phone, Search, ShoppingCart, X} from 'lucide-react';
+import {GitCompareArrows, Globe2, Heart, Languages, LayoutDashboard, MapPin, Package, Phone, Search, ShoppingCart, Star, ThumbsUp, X} from 'lucide-react';
 import {apiRequest} from '../api/client.mjs';
 import {
   BUYER_CART_KEY, GUEST_CART_KEY, clampQuantity, loadGuestCart, saveGuestCart, loadBuyerCart, saveBuyerCart,
@@ -7,9 +7,11 @@ import {
 } from '../cart/guestCart.mjs';
 import {isFavorite, loadFavorites, saveFavorites, toggleFavorite} from '../cart/favorites.mjs';
 import {loadRecentlyViewed, rememberViewed, saveRecentlyViewed} from '../cart/recentlyViewed.mjs';
+import {isComparing, loadCompare, saveCompare, toggleCompare} from '../cart/compare.mjs';
 import type {CartLine} from '../cart/guestCart.mjs';
 import type {Favorite} from '../cart/favorites.mjs';
 import type {RecentlyViewed} from '../cart/recentlyViewed.mjs';
+import type {CompareItem} from '../cart/compare.mjs';
 import './publicStorefront.css';
 
 type AnyRecord = Record<string, any>;
@@ -160,9 +162,10 @@ function normalizeImage(value: any): string {
   return /^(https?:|\/|data:image\/)/i.test(url) ? url : '';
 }
 
-function ProductCard({product, locale, currency, inCart, favorite, onOpen, onAdd, onFavorite}: {
-  product: AnyRecord; locale: string; currency: string; inCart: number; favorite: boolean;
-  onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void; onFavorite: (product: AnyRecord) => void;
+function ProductCard({product, locale, currency, inCart, favorite, comparing, onOpen, onAdd, onFavorite, onCompare}: {
+  product: AnyRecord; locale: string; currency: string; inCart: number; favorite: boolean; comparing: boolean;
+  onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void;
+  onFavorite: (product: AnyRecord) => void; onCompare: (product: AnyRecord) => void;
 }) {
   const name = locale === 'en' && textOf(product.name_en, 'en') ? textOf(product.name_en, 'en') : textOf(product.name, locale);
   const available = Number(product.available ?? 0);
@@ -189,14 +192,22 @@ function ProductCard({product, locale, currency, inCart, favorite, onOpen, onAdd
         </button>
       </div>
       <span className="ps-availability">{locale === 'en' ? 'Available' : 'متاح'}: {Number(available).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</span>
+      <button type="button" className="ps-compare-toggle" aria-pressed={comparing}
+        onClick={() => onCompare(product)}
+        aria-label={`${comparing ? (locale === 'en' ? 'Remove from compare' : 'إزالة من المقارنة') : (locale === 'en' ? 'Add to compare' : 'أضف للمقارنة')} — ${name}`}>
+        <GitCompareArrows size={14}/>{comparing
+          ? (locale === 'en' ? 'Comparing' : 'في المقارنة')
+          : (locale === 'en' ? 'Compare' : 'قارن')}
+      </button>
     </div>
   </article>;
 }
 
-function ProductCollection({source, locale, currency, variant, cart, channelCode, favorites, onOpen, onAdd, onFavorite}: {
+function ProductCollection({source, locale, currency, variant, cart, channelCode, favorites, compareIds, onOpen, onAdd, onFavorite, onCompare}: {
   source: AnyRecord; locale: string; currency: string; variant: 'grid' | 'carousel';
-  cart: CartLine[]; channelCode: string; favorites: string[];
-  onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void; onFavorite: (product: AnyRecord) => void;
+  cart: CartLine[]; channelCode: string; favorites: string[]; compareIds: string[];
+  onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void;
+  onFavorite: (product: AnyRecord) => void; onCompare: (product: AnyRecord) => void;
 }) {
   const [result, setResult] = useState<CatalogResponse>({items: [], total: 0, limit: 0, offset: 0});
   const [error, setError] = useState('');
@@ -214,7 +225,8 @@ function ProductCollection({source, locale, currency, variant, cart, channelCode
     {error && <p role="status">{error}</p>}
     {!error && result.items.map((product) => <ProductCard key={product.id} product={product} locale={locale} currency={currency}
       inCart={cart.find((line) => line.productId === product.id)?.quantity || 0}
-      favorite={favorites.includes(String(product.id))} onOpen={onOpen} onAdd={onAdd} onFavorite={onFavorite}/>)}
+      favorite={favorites.includes(String(product.id))} comparing={compareIds.includes(String(product.id))}
+      onOpen={onOpen} onAdd={onAdd} onFavorite={onFavorite} onCompare={onCompare}/>)}
     {!error && !result.items.length && <p className="ps-empty" role="status">{locale === 'en' ? 'No products to show yet.' : 'لا توجد منتجات لعرضها حالياً.'}</p>}
   </div>;
 }
@@ -235,6 +247,9 @@ export default function PublicStorefront() {
   });
   const [favorites, setFavorites] = useState<Favorite[]>(() => loadFavorites());
   const [recent, setRecent] = useState<RecentlyViewed[]>(() => loadRecentlyViewed());
+  const [compare, setCompare] = useState<CompareItem[]>(() => loadCompare());
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareDetails, setCompareDetails] = useState<AnyRecord[]>([]);
   const [related, setRelated] = useState<AnyRecord[]>([]);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [route, setRoute] = useState<Route>(() => parseRoute());
@@ -247,9 +262,16 @@ export default function PublicStorefront() {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [query, setQuery] = useState<CatalogState>(() => initialCatalog());
   const [searchDraft, setSearchDraft] = useState(() => initialCatalog().q);
+  const [suggestions, setSuggestions] = useState<AnyRecord[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
   const [detailId, setDetailId] = useState('');
   const [detail, setDetail] = useState<any>(null);
   const [detailError, setDetailError] = useState('');
+  const [galleryIndex, setGalleryIndex] = useState(0);
+  const [reviews, setReviews] = useState<AnyRecord[]>([]);
+  const [reviewSummary, setReviewSummary] = useState<AnyRecord>({count: 0, average: 0, distribution: {}});
+  const [reviewDraft, setReviewDraft] = useState({rating: 5, title: '', body: ''});
+  const [reviewBusy, setReviewBusy] = useState(false);
   const [cart, setCart] = useState<CartLine[]>(() => signedIn ? loadBuyerCart() : loadGuestCart());
   const [cartOpen, setCartOpen] = useState(false);
   const [querySlug, setQuerySlug] = useState(() => new URLSearchParams(window.location.search).get('slug') || '');
@@ -295,6 +317,33 @@ export default function PublicStorefront() {
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  useEffect(() => {
+    const term = searchDraft.trim();
+    if (!suggestOpen || term.length < 2) { setSuggestions([]); return; }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      apiRequest(`/api/store/suggest?q=${encodeURIComponent(term)}&limit=8`)
+        .then((data: any) => { if (alive) setSuggestions(Array.isArray(data.items) ? data.items : []); })
+        .catch(() => { if (alive) setSuggestions([]); });
+    }, 220);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [searchDraft, suggestOpen, channelCode]);
+
+  useEffect(() => {
+    setGalleryIndex(0);
+    const empty = {count: 0, average: 0, distribution: {}};
+    if (!detailId) { setReviews([]); setReviewSummary(empty); return; }
+    let alive = true;
+    apiRequest(`/api/store/products/${encodeURIComponent(detailId)}/reviews?channel=${encodeURIComponent(channelCode)}&limit=10`)
+      .then((data: any) => {
+        if (!alive) return;
+        setReviews(Array.isArray(data.items) ? data.items : []);
+        setReviewSummary(data.summary || empty);
+      })
+      .catch(() => { if (alive) { setReviews([]); setReviewSummary(empty); } });
+    return () => { alive = false; };
+  }, [detailId, channelCode]);
 
   useEffect(() => {
     let alive = true;
@@ -384,6 +433,18 @@ export default function PublicStorefront() {
   }, [cart, signedIn]);
   useEffect(() => { saveFavorites(favorites); }, [favorites]);
   useEffect(() => { saveRecentlyViewed(recent); }, [recent]);
+  useEffect(() => { saveCompare(compare); }, [compare]);
+  useEffect(() => {
+    if (!compareOpen || !compare.length) { setCompareDetails([]); return; }
+    let alive = true;
+    Promise.allSettled(compare.map((item) => apiRequest(`/api/store/products/${encodeURIComponent(item.productId)}?channel=${encodeURIComponent(channelCode)}`)))
+      .then((results) => {
+        if (!alive) return;
+        setCompareDetails(results.map((result, index) => result.status === 'fulfilled'
+          ? asObject(asObject(result.value).item ?? result.value) : asObject(compare[index])));
+      });
+    return () => { alive = false; };
+  }, [compareOpen, compare, channelCode]);
 
   // Channel prices differ; refresh local snapshots so the drawer never shows a
   // stale price after the visitor switches channel. The server still confirms
@@ -464,13 +525,15 @@ export default function PublicStorefront() {
   }, [detail, channelCode]);
 
   useEffect(() => {
-    if (!detailId && !cartOpen && !favoritesOpen) return;
+    if (!detailId && !cartOpen && !favoritesOpen && !compareOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setDetailId(''); setCartOpen(false); setFavoritesOpen(false); }
+      if (event.key === 'Escape') {
+        setDetailId(''); setCartOpen(false); setFavoritesOpen(false); setCompareOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [detailId, cartOpen, favoritesOpen]);
+  }, [detailId, cartOpen, favoritesOpen, compareOpen]);
 
   const addToCart = useCallback((product: AnyRecord) => {
     setCart((current) => addCartLine(current, {
@@ -488,7 +551,63 @@ export default function PublicStorefront() {
     price: Number(product.price || 0),
     image: normalizeImage(product.main_image ?? product.image),
   })), [locale]);
+  const toggleProductCompare = useCallback((product: AnyRecord) => {
+    const snapshot = {
+      productId: String(product.id ?? product.sku ?? ''),
+      sku: textOf(product.sku, locale),
+      name: textOf(product.name, locale),
+      nameEn: textOf(product.name_en, 'en'),
+      category: textOf(product.category, locale),
+      price: Number(product.price || 0),
+      image: normalizeImage(product.main_image ?? product.image),
+      available: Number(product.available || 0),
+    };
+    if (!isComparing(compare, snapshot.productId) && compare.length >= 4) {
+      setNotice(locale === 'en' ? 'You can compare up to 4 products.' : 'يمكنك مقارنة 4 منتجات كحد أقصى.');
+    }
+    setCompare((current) => toggleCompare(current, snapshot));
+  }, [compare, locale]);
+  const refreshReviews = useCallback(async (id: string) => {
+    const data: any = await apiRequest(`/api/store/products/${encodeURIComponent(id)}/reviews?channel=${encodeURIComponent(channelCode)}&limit=10`);
+    setReviews(Array.isArray(data.items) ? data.items : []);
+    setReviewSummary(data.summary || {count: 0, average: 0, distribution: {}});
+  }, [channelCode]);
+  const submitReview = useCallback(async () => {
+    if (!detailId || !signedIn || reviewBusy) return;
+    if (reviewDraft.body.trim().length < 2) {
+      setNotice(locale === 'en' ? 'Please write a short review.' : 'اكتب مراجعة قصيرة من فضلك.');
+      return;
+    }
+    setReviewBusy(true);
+    try {
+      await apiRequest('/api/store/reviews', {method: 'POST', body: JSON.stringify({
+        productId: detailId, rating: reviewDraft.rating, title: reviewDraft.title,
+        body: reviewDraft.body, channelCode,
+      })});
+      setReviewDraft({rating: 5, title: '', body: ''});
+      await refreshReviews(detailId);
+      setNotice(locale === 'en' ? 'Review sent for moderation.' : 'تم إرسال المراجعة للمراجعة.');
+    } catch (error: any) {
+      setNotice(error?.code === 'DUPLICATE_REVIEW' || error?.code === '23505'
+        ? (locale === 'en' ? 'You already reviewed this product.' : 'لقد راجعت هذا المنتج مسبقاً.')
+        : (locale === 'en' ? 'The review could not be sent.' : 'تعذر إرسال المراجعة.'));
+    } finally { setReviewBusy(false); }
+  }, [channelCode, detailId, locale, refreshReviews, reviewBusy, reviewDraft, signedIn]);
+  const markHelpful = useCallback(async (reviewId: string) => {
+    if (!signedIn) return;
+    try {
+      const data: any = await apiRequest(`/api/store/reviews/${encodeURIComponent(reviewId)}/helpful`, {method: 'POST', body: '{}'});
+      setReviews((current) => current.map((item) => item.id === reviewId ? {...item, helpful_count: data.helpfulCount} : item));
+    } catch { /* keep the last known count */ }
+  }, [signedIn]);
   const favoriteIds = useMemo(() => favorites.map((item) => item.productId), [favorites]);
+  const compareIds = useMemo(() => compare.map((item) => item.productId), [compare]);
+  const galleryImages = useMemo(() => {
+    const raw = Array.isArray(detail?.images) ? detail.images : [];
+    const extra = typeof detail?.images === 'string' ? (() => { try { return JSON.parse(detail.images); } catch { return []; } })() : [];
+    const all = [...raw, ...(Array.isArray(extra) ? extra : []), detail?.main_image];
+    return [...new Set(all.map((item: any) => normalizeImage(item)).filter(Boolean))];
+  }, [detail]);
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
   const subtotal = cart.reduce((sum, line) => sum + line.quantity * Number(line.price || 0), 0);
 
@@ -599,8 +718,8 @@ export default function PublicStorefront() {
       return <section key={blockKey} className="ps-block ps-block-products" aria-label={title || undefined}>
         {heading}{body && <p className="ps-muted">{body}</p>}
         <ProductCollection source={source} locale={locale} currency={currency} variant={type === 'product_carousel' ? 'carousel' : 'grid'}
-          cart={cart} channelCode={channelCode} favorites={favoriteIds}
-          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite}/>
+          cart={cart} channelCode={channelCode} favorites={favoriteIds} compareIds={compareIds}
+          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare}/>
         {renderCta(config)}
       </section>;
     }
@@ -679,6 +798,28 @@ export default function PublicStorefront() {
 
   const filteredFacets = (bootstrap?.facets || []).slice().sort((a: AnyRecord, b: AnyRecord) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
 
+  const compareRows: {label: string; values: string[]}[] = [
+    {label: locale === 'en' ? 'Price' : 'السعر', values: compareDetails.map((item) => money(item.price, currency, locale))},
+    {label: locale === 'en' ? 'SKU' : 'رمز المنتج', values: compareDetails.map((item) => textOf(item.sku, locale) || '—')},
+    {label: locale === 'en' ? 'Category' : 'التصنيف', values: compareDetails.map((item) => textOf(item.category, locale) || '—')},
+    {label: locale === 'en' ? 'Available' : 'الكمية المتاحة', values: compareDetails.map((item) => Number(item.available || 0).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE'))},
+  ];
+  const compareCodes = [...new Set(compareDetails.flatMap((item) =>
+    (Array.isArray(item.display) ? item.display : []).map((row: AnyRecord) => String(row.field_code || ''))))]
+    .filter(Boolean).slice(0, 12);
+  for (const code of compareCodes) {
+    const sourceRow = compareDetails.flatMap((item) => Array.isArray(item.display) ? item.display : [])
+      .find((row: AnyRecord) => String(row.field_code || '') === code) as AnyRecord | undefined;
+    compareRows.push({
+      label: textOf(sourceRow?.label, locale) || textOf(code, locale),
+      values: compareDetails.map((item) => {
+        const row = (Array.isArray(item.display) ? item.display : [])
+          .find((entry: AnyRecord) => String(entry.field_code || '') === code) as AnyRecord | undefined;
+        return textOf(row?.value_label ?? row?.value, locale) || '—';
+      }),
+    });
+  }
+
   const toggleFilter = (code: string, value: string) => {
     setQuery((current) => {
       const values = current.filters[code] || [];
@@ -724,12 +865,27 @@ export default function PublicStorefront() {
             </select>
           </label>}
           <form className="ps-search" role="search" onSubmit={(event) => {
-            event.preventDefault(); setQuery((current) => ({...current, q: searchDraft, offset: 0}));
+            event.preventDefault(); setSuggestOpen(false);
+            setQuery((current) => ({...current, q: searchDraft, offset: 0}));
           }}>
             <label className="ps-sr-only" htmlFor="ps-search">{locale === 'en' ? 'Search products' : 'ابحث عن منتجات'}</label>
-            <input id="ps-search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)}
+            <input id="ps-search" value={searchDraft} autoComplete="off" role="combobox"
+              aria-expanded={suggestOpen && suggestions.length > 0} aria-controls="ps-suggestions"
+              onChange={(event) => { setSearchDraft(event.target.value); setSuggestOpen(true); }}
+              onFocus={() => setSuggestOpen(true)} onBlur={() => window.setTimeout(() => setSuggestOpen(false), 140)}
               placeholder={locale === 'en' ? 'Search by name or SKU…' : 'ابحث بالاسم أو رمز المنتج…'}/>
             <button type="submit" aria-label={locale === 'en' ? 'Search' : 'بحث'}><Search size={17}/></button>
+            {suggestOpen && suggestions.length > 0 && <ul className="ps-suggestions" id="ps-suggestions" role="listbox">
+              {suggestions.map((item) => <li key={String(item.id)} role="option" aria-selected="false">
+                <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => {
+                  setSuggestOpen(false); setSearchDraft(''); setDetailId(String(item.id));
+                }}>
+                  {normalizeImage(item.image) && <img src={normalizeImage(item.image)} alt="" loading="lazy"/>}
+                  <span>{locale === 'en' && textOf(item.name_en, 'en') ? textOf(item.name_en, 'en') : textOf(item.name, locale)}</span>
+                  <small dir="ltr">{textOf(item.sku, locale)}</small>
+                </button>
+              </li>)}
+            </ul>}
           </form>
           <button type="button" className="ps-fav-btn" onClick={() => setFavoritesOpen(true)} aria-label={`${locale === 'en' ? 'Favourites' : 'المفضلة'} (${favorites.length})`}>
             <Heart size={19}/><span>{favorites.length}</span>
@@ -774,8 +930,9 @@ export default function PublicStorefront() {
         <div className="ps-carousel">{recent.map((item) => <ProductCard key={item.productId}
           product={{...item, id: item.productId, name_en: item.nameEn, main_image: item.image}}
           locale={locale} currency={currency} favorite={isFavorite(favorites, item.productId)}
+          comparing={isComparing(compare, item.productId)}
           inCart={cart.find((line) => line.productId === item.productId)?.quantity || 0}
-          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite}/>)}</div>
+          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare}/>)}</div>
       </section>}
 
       <div className="ps-catalog-layout">
@@ -852,7 +1009,8 @@ export default function PublicStorefront() {
             : catalog.items.length ? <div className="ps-product-grid">
               {catalog.items.map((product) => <ProductCard key={product.id} product={product} locale={locale} currency={currency}
                 inCart={cart.find((line) => line.productId === product.id)?.quantity || 0}
-                favorite={isFavorite(favorites, String(product.id))} onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite}/>)}
+                favorite={isFavorite(favorites, String(product.id))} comparing={isComparing(compare, String(product.id))}
+                onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare}/>)}
             </div>
               : <p className="ps-empty" role="status">{locale === 'en' ? 'No products match your filters.' : 'لا توجد منتجات تطابق التصفية المحددة.'}</p>}
           {catalog.total > query.limit && <div className="ps-pagination">
@@ -885,7 +1043,18 @@ export default function PublicStorefront() {
         {detail && <>
           <h2>{locale === 'en' && textOf(detail.name_en, 'en') ? textOf(detail.name_en, 'en') : textOf(detail.name, locale)}</h2>
           <div className="ps-detail-meta">
-            {normalizeImage(detail.main_image) && <img src={normalizeImage(detail.main_image)} alt=""/>}
+            <div className="ps-gallery">
+              {galleryImages.length > 0
+                ? <img src={galleryImages[Math.min(galleryIndex, galleryImages.length - 1)]} alt=""/>
+                : <span className="ps-card-icon"><Package size={32}/></span>}
+              {galleryImages.length > 1 && <div className="ps-gallery-thumbs" role="tablist"
+                aria-label={locale === 'en' ? 'Product images' : 'صور المنتج'}>
+                {galleryImages.map((src: string, index: number) => <button type="button" role="tab"
+                  aria-selected={index === galleryIndex} key={src} onClick={() => setGalleryIndex(index)}>
+                  <img src={src} alt={`${locale === 'en' ? 'Image' : 'صورة'} ${index + 1}`} loading="lazy"/>
+                </button>)}
+              </div>}
+            </div>
             <div><span className="ps-chip">{textOf(detail.category, locale)}</span><small dir="ltr">{textOf(detail.sku, locale)}</small>
               <b>{money(detail.price, currency, locale)}</b>
               <span>{locale === 'en' ? 'Available' : 'متاح'}: {Number(detail.available || 0).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</span>
@@ -896,6 +1065,11 @@ export default function PublicStorefront() {
                 <Heart size={15} fill={isFavorite(favorites, String(detail.id)) ? 'currentColor' : 'none'}/>
                 {isFavorite(favorites, String(detail.id)) ? (locale === 'en' ? 'Saved' : 'في المفضلة') : (locale === 'en' ? 'Save' : 'أضف للمفضلة')}
               </button>
+              <button type="button" className="ps-detail-compare" aria-pressed={isComparing(compare, String(detail.id))}
+                onClick={() => toggleProductCompare(detail)}>
+                <GitCompareArrows size={15}/>
+                {isComparing(compare, String(detail.id)) ? (locale === 'en' ? 'Comparing' : 'في المقارنة') : (locale === 'en' ? 'Compare' : 'قارن')}
+              </button>
             </div>
           </div>
           {Object.entries(displayGroups).map(([section, rows]) => <section className="ps-detail-section" key={section}>
@@ -905,6 +1079,55 @@ export default function PublicStorefront() {
               <dd dir={String(row.value ?? '').startsWith('http') ? 'ltr' : undefined}>{textOf(row.value_label ?? row.value, locale) || '—'}</dd>
             </React.Fragment>)}</dl>
           </section>)}
+          <section className="ps-detail-section ps-reviews" aria-label={locale === 'en' ? 'Customer reviews' : 'مراجعات العملاء'}>
+            <h3>{locale === 'en' ? 'Customer reviews' : 'مراجعات العملاء'}</h3>
+            <div className="ps-rating-summary">
+              <span className="ps-stars" aria-label={`${Number(reviewSummary.average || 0).toFixed(1)} / 5`}>
+                {[1, 2, 3, 4, 5].map((star) => <Star key={star} size={15}
+                  fill={star <= Math.round(Number(reviewSummary.average || 0)) ? 'currentColor' : 'none'}/>)}
+              </span>
+              <b>{Number(reviewSummary.average || 0).toFixed(1)}</b>
+              <small>({Number(reviewSummary.count || 0)})</small>
+            </div>
+            {reviews.length === 0
+              ? <p className="ps-muted">{locale === 'en' ? 'No published reviews yet.' : 'لا توجد مراجعات منشورة بعد.'}</p>
+              : <ul className="ps-review-list">{reviews.map((review) => <li key={String(review.id)}>
+                <div className="ps-review-head">
+                  <span className="ps-stars" aria-label={`${Number(review.rating).toFixed(1)} / 5`}>
+                    {[1, 2, 3, 4, 5].map((star) => <Star key={star} size={12}
+                      fill={star <= Number(review.rating) ? 'currentColor' : 'none'}/>)}
+                  </span>
+                  <b>{textOf(review.title, locale) || textOf(review.author_name, locale)}</b>
+                  {review.verified_purchase && <span className="ps-verified">{locale === 'en' ? 'Verified purchase' : 'شراء موثّق'}</span>}
+                </div>
+                <p>{textOf(review.body, locale)}</p>
+                <div className="ps-review-foot">
+                  <small>{new Date(review.created_at).toLocaleDateString(locale === 'en' ? 'en-US' : 'ar-YE')}</small>
+                  <button type="button" disabled={!signedIn} onClick={() => markHelpful(String(review.id))}>
+                    <ThumbsUp size={12}/>{locale === 'en' ? 'Helpful' : 'مفيد'} ({Number(review.helpful_count || 0)})
+                  </button>
+                </div>
+              </li>)}</ul>}
+            {signedIn ? <form className="ps-review-form" onSubmit={(event) => { event.preventDefault(); void submitReview(); }}>
+              <label>{locale === 'en' ? 'Your rating' : 'تقييمك'}
+                <select value={reviewDraft.rating} onChange={(event) => setReviewDraft((current) => ({...current, rating: Number(event.target.value)}))}>
+                  {[5, 4, 3, 2, 1].map((rating) => <option key={rating} value={rating}>{rating} {locale === 'en' ? 'stars' : 'نجوم'}</option>)}
+                </select>
+              </label>
+              <label>{locale === 'en' ? 'Title' : 'العنوان'}
+                <input maxLength={160} value={reviewDraft.title} onChange={(event) => setReviewDraft((current) => ({...current, title: event.target.value}))}/>
+              </label>
+              <label>{locale === 'en' ? 'Review' : 'المراجعة'}
+                <textarea maxLength={2000} rows={3} value={reviewDraft.body} onChange={(event) => setReviewDraft((current) => ({...current, body: event.target.value}))}/>
+              </label>
+              <button type="submit" className="ps-primary" disabled={reviewBusy}>
+                {reviewBusy ? (locale === 'en' ? 'Sending…' : 'جارٍ الإرسال…') : (locale === 'en' ? 'Submit review' : 'إرسال المراجعة')}
+              </button>
+              <small>{locale === 'en' ? 'Reviews are published after moderation.' : 'تُنشر المراجعات بعد المراجعة.'}</small>
+            </form> : <p className="ps-muted">
+              {locale === 'en' ? 'Sign in to add a review.' : 'سجّل الدخول لإضافة مراجعة.'}
+            </p>}
+          </section>
           {related.length > 0 && <section className="ps-detail-section" aria-label={locale === 'en' ? 'Related products' : 'منتجات ذات صلة'}>
             <h3>{locale === 'en' ? 'Related products' : 'منتجات ذات صلة'}</h3>
             <div className="ps-related">{related.map((item: AnyRecord) => {
@@ -916,6 +1139,41 @@ export default function PublicStorefront() {
             })}</div>
           </section>}
         </>}
+      </section>
+    </div>}
+
+    {compare.length > 0 && !compareOpen && <div className="ps-compare-bar" role="region" aria-label={locale === 'en' ? 'Product comparison' : 'مقارنة المنتجات'}>
+      <span>{locale === 'en' ? 'Compare' : 'المقارنة'} ({compare.length}/4)</span>
+      <div className="ps-compare-thumbs">{compare.map((item) => <button type="button" key={item.productId}
+        onClick={() => setCompare((current) => toggleCompare(current, item))}
+        aria-label={`${locale === 'en' ? 'Remove' : 'إزالة'} ${item.name || item.sku || item.productId}`}>
+        {item.image && <img src={item.image} alt=""/>}<span>{item.name || item.sku || item.productId}</span><X size={13}/>
+      </button>)}</div>
+      <button type="button" className="ps-primary" onClick={() => setCompareOpen(true)}>
+        {locale === 'en' ? 'Compare now' : 'قارن الآن'}
+      </button>
+      <button type="button" className="ps-clear" onClick={() => setCompare([])}>{locale === 'en' ? 'Clear' : 'مسح'}</button>
+    </div>}
+
+    {compareOpen && <div className="ps-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCompareOpen(false); }}>
+      <section className="ps-modal ps-compare-modal" role="dialog" aria-modal="true" aria-label={locale === 'en' ? 'Product comparison' : 'مقارنة المنتجات'}>
+        <button type="button" className="ps-close" onClick={() => setCompareOpen(false)} aria-label={locale === 'en' ? 'Close comparison' : 'إغلاق المقارنة'}><X size={19}/></button>
+        <h2>{locale === 'en' ? 'Product comparison' : 'مقارنة المنتجات'}</h2>
+        <div className="ps-compare-table" role="table">
+          <div className="ps-compare-row ps-compare-head" role="row">
+            <span role="columnheader">{locale === 'en' ? 'Attribute' : 'الخاصية'}</span>
+            {compareDetails.map((item, index) => <span role="columnheader" key={item.id ?? compare[index]?.productId ?? index}>
+              {locale === 'en' && textOf(item.name_en, 'en') ? textOf(item.name_en, 'en') : textOf(item.name, locale) || compare[index]?.name}
+            </span>)}
+          </div>
+          {compareRows.map((row) => <div className="ps-compare-row" role="row" key={row.label}>
+            <span role="rowheader">{row.label}</span>
+            {row.values.map((value, index) => <span role="cell" key={index}>{value}</span>)}
+          </div>)}
+        </div>
+        <p className="ps-muted">{locale === 'en'
+          ? 'Compare uses published product data only; it never creates an order.'
+          : 'تستخدم المقارنة بيانات المنتجات المنشورة فقط، ولا تنشأ طلباً.'}</p>
       </section>
     </div>}
 

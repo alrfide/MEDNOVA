@@ -23,17 +23,17 @@ test('purchase lines convert commercial quantity to stock base and preserve snap
 });
 
 test('sales lines convert quantity using server-loaded factor', async () => {
-  const [line] = await insertOrderLines(clientFor(unit), { kind: 'sale', orderId: 'so-1', lines: [{ productId, enteredQuantity: 2, productUnitId: unit.id, unitPrice: 40 }] });
+  const [line] = await insertOrderLines(clientFor(unit), { kind: 'sale', tenantId: '33333333-3333-4333-8333-333333333333', orderId: 'so-1', lines: [{ productId, enteredQuantity: 2, productUnitId: unit.id, unitPrice: 40 }] });
   assert.equal(line.quantity, 24);
   assert.equal(line.unit_price, 40);
 });
 
 test('rejects a unit that is not permitted for the transaction kind', async () => {
-  await assert.rejects(() => insertOrderLines(clientFor({ ...unit, allow_sale: false }), { kind: 'sale', orderId: 'so-1', lines: [{ productId, enteredQuantity: 1, productUnitId: unit.id, unitPrice: 1 }] }), /UNIT_NOT_ALLOWED_FOR_SALE/);
+  await assert.rejects(() => insertOrderLines(clientFor({ ...unit, allow_sale: false }), { kind: 'sale', tenantId: '33333333-3333-4333-8333-333333333333', orderId: 'so-1', lines: [{ productId, enteredQuantity: 1, productUnitId: unit.id, unitPrice: 1 }] }), /UNIT_NOT_ALLOWED_FOR_SALE/);
 });
 
 test('rejects client-supplied conversion factors by never accepting them as authoritative', async () => {
   const captured = [];
-  await insertOrderLines(clientFor(unit, captured), { kind: 'sale', orderId: 'so-1', lines: [{ productId, enteredQuantity: 1, productUnitId: unit.id, conversionFactor: 999, unitPrice: 1 }] });
+  await insertOrderLines(clientFor(unit, captured), { kind: 'sale', tenantId: '33333333-3333-4333-8333-333333333333', orderId: 'so-1', lines: [{ productId, enteredQuantity: 1, productUnitId: unit.id, conversionFactor: 999, unitPrice: 1 }] });
   assert.equal(captured[0].params[6], 12);
 });

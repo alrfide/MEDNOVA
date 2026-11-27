@@ -91,3 +91,30 @@ test('recently viewed history is bounded, deduped and client-only', async () => 
   assert.ok(ui.includes('className="ps-related"'), 'related products are missing');
   assert.ok(!ui.includes('/api/store/orders'), 'public storefront must never post an order');
 });
+
+test('product comparison is bounded, deduped and read-only', async () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+    removeItem: (key) => store.delete(key),
+  };
+  const mod = await import(new URL('apps/web/src/cart/compare.mjs', root).href);
+  const one = { productId: 'p-1', sku: 'SK-1', name: 'One', price: 10, available: 2 };
+  const two = { productId: 'p-2', sku: 'SK-2', name: 'Two', price: 20, available: 4 };
+
+  assert.deepEqual(mod.loadCompare(), []);
+  const added = mod.toggleCompare(mod.toggleCompare([], one), two);
+  assert.deepEqual(added.map((item) => item.productId), ['p-1', 'p-2']);
+  assert.equal(mod.isComparing(added, 'p-1'), true);
+  assert.deepEqual(mod.toggleCompare(added, one).map((item) => item.productId), ['p-2']);
+  assert.deepEqual(mod.loadCompare().map((item) => item.productId), ['p-2']);
+  const capped = mod.toggleCompare(mod.saveCompare(Array.from({ length: 4 }, (_, i) => ({ ...one, productId: `p-${i}` }))), { ...two, productId: 'p-9' });
+  assert.equal(capped.length, 4);
+  assert.equal(mod.isComparing(capped, 'p-9'), false);
+  assert.ok(ui.includes('className="ps-compare-bar"'), 'compare bar is missing');
+  assert.ok(ui.includes('className="ps-compare-table"'), 'compare table is missing');
+  assert.ok(ui.includes('aria-pressed={comparing}'), 'compare toggle state is not exposed');
+  assert.ok(css.includes('.ps-compare-table {'), 'compare table styling is missing');
+  assert.ok(!ui.includes('/api/store/orders'), 'comparison must never post an order');
+});

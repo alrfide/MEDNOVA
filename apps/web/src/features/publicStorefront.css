@@ -100,6 +100,23 @@
 .ps-related img { width: 100%; height: 70px; object-fit: contain; background: #f1f7fa; border-radius: 8px; }
 .ps-related span { font-size: 11px; line-height: 1.35; }
 .ps-related small { color: #0d7d78; font-weight: 700; }
+.ps-card-body .ps-compare-toggle { border: 1px solid var(--ps-line); background: #f7fbfd; color: var(--ps-navy-2); border-radius: 8px; padding: 4px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; justify-self: start; }
+.ps-card-body .ps-compare-toggle[aria-pressed="true"] { background: var(--ps-navy); border-color: var(--ps-navy); color: white; }
+.ps-detail-compare { border: 1px solid #cfe7e6; border-radius: 9px; padding: 7px 11px; background: #eefaf9; color: #0b766f; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.ps-detail-compare[aria-pressed="true"] { background: #0b766f; color: white; border-color: #0b766f; }
+.ps-compare-bar { position: fixed; inset-inline: 0; bottom: 0; z-index: 40; background: white; border-top: 1px solid var(--ps-line); box-shadow: 0 -8px 26px rgba(11,53,87,.12); padding: 10px 18px; display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
+.ps-compare-bar > span { font-weight: 700; color: var(--ps-navy); font-size: 13px; }
+.ps-compare-thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
+.ps-compare-thumbs button { border: 1px solid var(--ps-line); background: #fbfdfe; border-radius: 9px; padding: 4px 7px; display: inline-flex; align-items: center; gap: 6px; max-width: 190px; color: var(--ps-navy); font-size: 11px; }
+.ps-compare-thumbs img { width: 26px; height: 26px; object-fit: contain; background: #f1f7fa; border-radius: 5px; }
+.ps-compare-thumbs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-compare-modal { width: min(100%, 940px); }
+.ps-compare-table { display: grid; gap: 0; margin: 16px 0; border: 1px solid var(--ps-line); border-radius: 12px; overflow-x: auto; }
+.ps-compare-row { display: grid; grid-template-columns: minmax(120px, 160px) repeat(auto-fit, minmax(140px, 1fr)); min-width: max-content; border-bottom: 1px solid var(--ps-line); }
+.ps-compare-row:last-child { border-bottom: 0; }
+.ps-compare-row > span { padding: 9px 12px; font-size: 12px; border-inline-end: 1px solid var(--ps-line); min-width: 0; word-break: break-word; }
+.ps-compare-head { background: #eef7fa; font-weight: 700; color: var(--ps-navy); }
+.ps-compare-row > [role="rowheader"] { color: var(--ps-muted); font-weight: 600; background: #fbfdfe; }
 
 /* Catalog */
 .ps-catalog-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -192,6 +209,39 @@
   .ps-facet { grid-column: 1 / -1; }
   .ps-contact { display: none; }
 }
+.ps-search { position: relative; }
+.ps-suggestions { position: absolute; inset-inline: 0; top: calc(100% + 6px); z-index: 35; margin: 0; padding: 6px; list-style: none; background: white; border: 1px solid var(--ps-line); border-radius: 12px; box-shadow: 0 14px 34px rgba(11,53,87,.16); max-height: 330px; overflow: auto; }
+.ps-suggestions button { width: 100%; border: 0; background: transparent; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; text-align: start; color: var(--ps-navy); font-size: 12px; }
+.ps-suggestions button:hover, .ps-suggestions button:focus-visible { background: #eef7fa; }
+.ps-suggestions img { width: 30px; height: 30px; object-fit: contain; background: #f1f7fa; border-radius: 6px; }
+.ps-suggestions span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-suggestions small { color: var(--ps-muted); direction: ltr; }
+.ps-gallery { display: grid; gap: 8px; min-width: 180px; }
+.ps-gallery > img { width: 100%; max-width: 260px; height: 200px; object-fit: contain; background: #f6fafc; border: 1px solid var(--ps-line); border-radius: 12px; }
+.ps-gallery-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+.ps-gallery-thumbs button { width: 44px; height: 44px; padding: 2px; border: 1px solid var(--ps-line); background: white; border-radius: 8px; }
+.ps-gallery-thumbs button[aria-selected="true"] { border-color: var(--ps-navy-2); box-shadow: 0 0 0 2px rgba(12,110,116,.18); }
+.ps-gallery-thumbs img { width: 100%; height: 100%; object-fit: contain; }
+.ps-rating-summary { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; }
+.ps-rating-summary b { font-size: 18px; color: var(--ps-navy); }
+.ps-rating-summary small { color: var(--ps-muted); }
+.ps-stars { display: inline-flex; gap: 2px; color: #e0a300; }
+.ps-review-list { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }
+.ps-review-list li { border: 1px solid var(--ps-line); border-radius: 11px; padding: 10px 12px; background: #fbfdfe; }
+.ps-review-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ps-review-head b { color: var(--ps-navy); font-size: 13px; }
+.ps-review-list p { margin: 7px 0; color: #34495e; font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
+.ps-verified { background: #e7f7f1; color: #14795a; border-radius: 20px; padding: 2px 8px; font-size: 10px; }
+.ps-review-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ps-review-foot small { color: var(--ps-muted); }
+.ps-review-foot button { border: 0; background: transparent; color: #0b766f; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.ps-review-foot button:disabled { color: #9aa9b5; cursor: not-allowed; }
+.ps-review-form { display: grid; gap: 8px; border-top: 1px solid var(--ps-line); padding-top: 12px; max-width: 520px; }
+.ps-review-form label { display: grid; gap: 4px; font-size: 11px; color: var(--ps-muted); }
+.ps-review-form input, .ps-review-form select, .ps-review-form textarea { border: 1px solid var(--ps-line); border-radius: 8px; padding: 7px 9px; font: inherit; font-size: 12px; color: var(--ps-navy); background: white; }
+.ps-review-form .ps-primary { justify-self: start; }
+.ps-review-form > small { color: var(--ps-muted); font-size: 10px; }
+
 @media (max-width: 600px) {
   .ps-topbar { padding: 10px 12px; gap: 10px; }
   .ps-search input { width: 130px; }

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Eye, FileText, Image, Layers,
+  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Copy, CreditCard, Eye, FileText, Image, Layers,
   LayoutDashboard, ListFilter, Menu, Package, Pencil, Plus, RefreshCw, Save, Search,
-  Send, Settings2, ShieldCheck, SlidersHorizontal, Store, Trash2, Webhook, X,
+  Send, Settings2, ShieldCheck, SlidersHorizontal, Star, Store, Trash2, Webhook, X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
 import './controlCenter.css';
@@ -29,6 +29,7 @@ type CrudSpec = {
   bodyMap?: (form: any) => any;
   extra?: (row: any, reload: () => void) => React.ReactNode;
   editable?: boolean;
+  readOnly?: boolean;
   upload?: boolean;
 };
 
@@ -50,6 +51,9 @@ const moduleGroups: { group: string; items: { key: string; label: string; icon: 
     { key: 'permissions', label: 'الصلاحيات', icon: <ShieldCheck size={15} /> },
     { key: 'jobs', label: 'المهام والعمليات', icon: <Activity size={15} /> },
     { key: 'webhooks', label: 'الربوط الخارجية', icon: <Webhook size={15} /> },
+    { key: 'reviews', label: 'مراجعات العملاء', icon: <Star size={15} /> },
+    { key: 'payment-providers', label: 'مزودو الدفع', icon: <CreditCard size={15} /> },
+    { key: 'payments', label: 'سجل المدفوعات', icon: <CreditCard size={15} /> },
   ] },
 ];
 
@@ -104,7 +108,7 @@ function CrudPanel({ spec, notify, reloadKey }: { spec: CrudSpec; notify: Notify
       const value = mapped[field.key];
       return [field.key, field.type === 'json' ? jsonText(value) : field.type === 'checkbox' ? !!value : value ?? ''];
     })));
-    setEditId(row.id);
+    setEditId(row.id ?? row.code ?? null);
     setError('');
   };
   const reset = () => { setForm(blankForm(spec.fields)); setEditId(null); setError(''); };
@@ -161,9 +165,9 @@ function CrudPanel({ spec, notify, reloadKey }: { spec: CrudSpec; notify: Notify
   return <div className="ac-crud">
     <div className="ac-panel-head">
       <div><h4>{spec.title}</h4>{spec.note && <p className="muted">{spec.note}</p>}</div>
-      <button className="ghost" onClick={reset}><RefreshCw size={13} /> جديد</button>
+      <button className="ghost" onClick={() => { reset(); void load(); }}><RefreshCw size={13} /> تحديث</button>
     </div>
-    <div className="ac-form-grid">
+    {!spec.readOnly && <div className="ac-form-grid">
       {spec.fields.map((field) => {
         const options = typeof field.options === 'function' ? field.options(form) : field.options || [];
         return <label key={field.key} className={field.type === 'json' ? 'wide' : ''}>{field.label}
@@ -187,7 +191,7 @@ function CrudPanel({ spec, notify, reloadKey }: { spec: CrudSpec; notify: Notify
         <button className="primary" disabled={busy} onClick={() => void save()}><Save size={13} /> {editId ? 'حفظ التعديل' : 'إضافة'}</button>
         {editId && <button className="ghost" onClick={reset}><X size={13} /> إلغاء</button>}
       </div>
-    </div>
+    </div>}
     {error && <div className="ac-error">{error}</div>}
     <div className="ac-table-wrap"><table className="ac-table">
       <thead><tr>{spec.columns.map((col) => <th key={col}>{col}</th>)}<th>إجراءات</th></tr></thead>
@@ -561,6 +565,42 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
       load: async () => (await apiRequest('/api/admin/webhooks')).items,
       save: (form, id) => id ? apiRequest(`/api/admin/webhooks/${id}`, { method: 'PATCH', body: form }) : apiRequest('/api/admin/webhooks', { method: 'POST', body: form }),
       remove: (row) => apiRequest(`/api/admin/webhooks/${row.id}`, { method: 'DELETE' }),
+    },
+    reviews: {
+      key: 'reviews', title: 'مراجعات العملاء', note: 'لا تظهر المراجعة للمتجر العام إلا بعد نشرها هنا.',
+      columns: ['product_name', 'author_name', 'rating', 'status', 'body', 'helpful_count'],
+      fields: [], readOnly: true, editable: false,
+      load: async () => (await apiRequest('/api/admin/reviews')).items,
+      save: async () => ({}),
+      extra: (row, reload) => row.status === 'pending' ? <>
+        <button title="نشر" onClick={() => void apiRequest(`/api/admin/reviews/${row.id}/moderate`, { method: 'POST', body: { status: 'published' } }).then(reload).catch((e: any) => notify('تعذر النشر: ' + e.message))}><Check size={13} /></button>
+        <button title="رفض" onClick={() => void apiRequest(`/api/admin/reviews/${row.id}/moderate`, { method: 'POST', body: { status: 'rejected' } }).then(reload).catch((e: any) => notify('تعذر الرفض: ' + e.message))}><X size={13} /></button>
+      </> : null,
+    },
+    'payment-providers': {
+      key: 'payment-providers', title: 'مزودو الدفع', note: 'تحويل بنكي يعمل بدون مفاتيح خارجية؛ سترايب يعمل في وضع الاختبار عند توفر مفتاحه على الخادم.',
+      columns: ['code', 'name', 'kind', 'active', 'sort_order'],
+      fields: [
+        { key: 'code', label: 'الرمز *' }, { key: 'name', label: 'الاسم *' }, { key: 'nameEn', label: 'بالإنجليزية' },
+        { key: 'kind', label: 'النوع', type: 'select', def: 'bank_transfer', options: [['bank_transfer', 'تحويل بنكي'], ['stripe', 'سترايب اختبار']] },
+        { key: 'active', label: 'مفعّل', type: 'checkbox', def: true }, { key: 'sortOrder', label: 'الترتيب', type: 'number', def: 0 },
+        { key: 'config', label: 'التعليمات والحساب (JSON)', type: 'json', def: '{}' },
+      ],
+      rowMap: (row) => ({ ...row, nameEn: row.name_en, sortOrder: row.sort_order }),
+      load: async () => (await apiRequest('/api/admin/payment-providers')).items,
+      save: (form, id) => id ? apiRequest(`/api/admin/payment-providers/${encodeURIComponent(id)}`, { method: 'PATCH', body: form }) : apiRequest('/api/admin/payment-providers', { method: 'POST', body: form }),
+      remove: (row) => apiRequest(`/api/admin/payment-providers/${encodeURIComponent(row.code || row.id)}`, { method: 'DELETE' }),
+    },
+    payments: {
+      key: 'payments', title: 'سجل المدفوعات', note: 'تأكيد التحويل البنكي يدوياً، أو استقبال نتيجة سترايب عبر ال webhook الموقّع.',
+      columns: ['order_no', 'provider_code', 'amount', 'status', 'reference', 'organization_name'],
+      fields: [], readOnly: true, editable: false,
+      load: async () => (await apiRequest('/api/admin/payments')).items,
+      save: async () => ({}),
+      extra: (row, reload) => row.status === 'awaiting_payment' || row.status === 'processing' ? <>
+        <button title="تأكيد الاستلام" onClick={() => void apiRequest(`/api/admin/payments/${row.id}/confirm`, { method: 'POST', body: { status: 'succeeded' } }).then(reload).catch((e: any) => notify('تعذر التأكيد: ' + e.message))}><Check size={13} /></button>
+        <button title="رفض" onClick={() => void apiRequest(`/api/admin/payments/${row.id}/confirm`, { method: 'POST', body: { status: 'failed' } }).then(reload).catch((e: any) => notify('تعذر التحديث: ' + e.message))}><X size={13} /></button>
+      </> : null,
     },
   };
 

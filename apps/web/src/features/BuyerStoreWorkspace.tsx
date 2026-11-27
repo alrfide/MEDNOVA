@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {Plus} from 'lucide-react';
+import {CreditCard, Plus, RefreshCw} from 'lucide-react';
 import {apiRequest} from '../api/client.mjs';
 import {
   clampQuantity, consumeGuestCartIntoBuyerCart, loadBuyerCart, mergeCartLines, saveBuyerCart,
@@ -12,16 +12,34 @@ export default function BuyerStoreWorkspace({notify}:{notify:(s:string)=>void}) 
   const [failed, setFailed] = useState('');
   const [cart, setCart] = useState<CartLine[]>(() => loadBuyerCart());
   const [whId, setWhId] = useState('');
+  const [orders, setOrders] = useState<any[]>([]);
+  const [methods, setMethods] = useState<any[]>([]);
+  const [paymentOrderId, setPaymentOrderId] = useState('');
+  const [payment, setPayment] = useState<any>(null);
+  const [payBusy, setPayBusy] = useState(false);
+
+  const refreshPayment = async (orderId: string) => {
+    if (!orderId) return;
+    const data: any = await apiRequest(`/api/account/orders/${encodeURIComponent(orderId)}/payment`);
+    setPayment(data);
+  };
 
   const load = async () => {
     try {
-      const [cat, whs] = await Promise.all([
+      const [cat, whs, ord, pay] = await Promise.all([
         apiRequest('/api/db/store/catalog'),
         apiRequest('/api/db/store/checkout/warehouses'),
+        apiRequest('/api/db/store/orders').catch(() => ({ items: [] })),
+        apiRequest('/api/store/payment-methods').catch(() => ({ items: [] })),
       ]);
       const warehouses = whs.items || [];
       setSrv({items: cat.items || [], organizationId: cat.organizationId, warehouses});
       setWhId((current) => current || warehouses[0]?.id || '');
+      setOrders(Array.isArray(ord.items) ? ord.items : []);
+      setMethods(Array.isArray(pay.items) ? pay.items : []);
+      const first = ord.items?.[0]?.id;
+      setPaymentOrderId((current) => current || first || '');
+      if (first) await refreshPayment(first).catch(() => {});
     } catch (error: any) {
       setFailed(error?.message || 'error');
     }
@@ -41,10 +59,31 @@ export default function BuyerStoreWorkspace({notify}:{notify:(s:string)=>void}) 
     try {
       const response: any = await apiRequest('/api/db/store/orders', {method: 'POST', body: {warehouseId: whId, lines}});
       setCart([]);
-      notify('تم إنشاء طلبك على الخادم برقم ' + response.order.order_no + ' — بانتظار تأكيد المبيعات');
+      setPaymentOrderId(response.order.id);
+      setOrders((current) => [{...response.order, payment_status: 'unpaid'}, ...current]);
+      await refreshPayment(response.order.id);
+      notify('تم إنشاء طلبك على الخادم برقم ' + response.order.order_no + ' — اختر طريقة الدفع أدناه');
     } catch {
       notify('تعذر إنشاء الطلب — تحقق من ربط حسابك بمنشأتك والمخزون');
     }
+  };
+
+  const startPayment = async (providerCode: string) => {
+    if (!paymentOrderId || payBusy) return;
+    setPayBusy(true);
+    try {
+      const result: any = await apiRequest(`/api/account/orders/${encodeURIComponent(paymentOrderId)}/payments`,
+        {method: 'POST', body: {providerCode}});
+      await refreshPayment(paymentOrderId);
+      if (result.checkoutUrl) {
+        notify('سيتم فتح صفحة الدفع الآمنة');
+        window.location.assign(result.checkoutUrl);
+      } else {
+        notify(providerCode === 'bank_transfer' ? 'تم توليد تعليمات التحويل — أرفق رقم الطلب' : 'تم بدء الدفع');
+      }
+    } catch (error: any) {
+      notify('تعذر بدء الدفع: ' + (error?.message || 'error'));
+    } finally { setPayBusy(false); }
   };
 
   if (failed) return <section className="card workspace"><div className="section-head"><div><h2>متجر المنشأة</h2><p>تعذر تحميل كتالوج الخادم. إذا لم يربط المدير حسابك بمنشأتك بعد، تواصل معه — الأسعار والطلبات الحقيقية تعمل من الخادم فقط.</p></div><button className="primary" onClick={() => { setFailed(''); void load(); }}>إعادة المحاولة</button></div></section>;
@@ -79,5 +118,26 @@ export default function BuyerStoreWorkspace({notify}:{notify:(s:string)=>void}) 
       </div>)}</div>
       <div className="cart-total">الإجمالي قبل عروض الخادم: <b>{cartTotal.toFixed(2)} ر.ي</b></div>
     </section>}
+    <section className="card payment-panel"><div className="section-head"><div><h2>الدفع وحالة الطلب</h2>
+      <p>المبالغ تُحسب على الخادم من الطلب نفسه؛ لا تُرسل بيانات بطاقة إلى قاعدة البيانات.</p></div>
+      <button className="ghost" onClick={() => void refreshPayment(paymentOrderId).catch(() => {})}><RefreshCw size={14}/> تحديث الحالة</button></div>
+      {orders.length > 0 && <label>الطلب
+        <select value={paymentOrderId} onChange={(event) => { setPaymentOrderId(event.target.value); void refreshPayment(event.target.value).catch(() => {}); }}>
+          {orders.map((order: any) => <option key={order.id} value={order.id}>{order.order_no} — {order.payment_status || 'unpaid'}</option>)}
+        </select></label>}
+      {!paymentOrderId ? <p className="muted">أنشئ طلباً أولاً ليظهر ملخص الدفع.</p> : <>
+        <div className="payment-status"><CreditCard size={17}/>
+          <span>حالة الدفع:</span><b>{payment?.order?.payment_status || 'unpaid'}</b>
+          {(payment?.attempts || []).length > 0 && <small>آخر محاولة: {payment.attempts[0].status}</small>}</div>
+        <div className="payment-methods">{methods.map((method: any) => <div className="payment-method" key={method.code}>
+          <div><b>{method.name}</b><small>{method.kind === 'stripe' ? 'اختبار' : 'تحويل بنكي'}</small></div>
+          <button className="primary" disabled={payBusy || payment?.order?.payment_status === 'paid'} onClick={() => void startPayment(method.code)}>
+            {method.kind === 'stripe' ? 'الدفع بسرايب' : 'إنشاء تعليمات التحويل'}</button>
+          {method.kind === 'bank_transfer' && (method.instructionsAr || method.iban) && <div className="payment-instructions" dir="ltr">
+            <span>{method.bank} {method.accountName}</span><span>{method.iban}</span><small>{method.instructionsAr || method.instructionsEn}</small>
+          </div>}
+        </div>)}</div>
+      </>}
+    </section>
   </>;
 }

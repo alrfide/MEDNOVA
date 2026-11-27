@@ -24,3 +24,10 @@ No dependency install/build has succeeded in this environment yet. A TypeScript 
 - `npm install` timed out; `npm install --offline` failed because dependencies are not cached.
 - PostgreSQL and Docker executables are not available in this environment; live migrations and container runtime are not verified.
 - Detailed checklist and execution order: `docs/INTEGRATION_READINESS_EXECUTION.md`.
+
+## Latest update (2026-11-27)
+
+- Dependencies are installed; `npm run build` succeeds for both web and API.
+- Regression suite: 320 tests, 308 passed, 0 failed, 12 skipped; integration suite 15/15 passed.
+- PostgreSQL migrations through `025_tenant_rls` are applied locally.
+- Storefront/public SSR/admin payment and review controls are implemented; see `docs/AMAZON_SCALE_PLAN_2026-11-27.md` for the verified scope and production caveats.

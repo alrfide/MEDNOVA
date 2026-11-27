@@ -16,11 +16,11 @@ const nonNegative = (value, code) => {
  * The conversion factor and stock-base quantity are always calculated server-side.
  * unitPrice/unitCost are prices per entered commercial unit (not per stock base unit).
  */
-export async function insertOrderLines(client, { kind, orderId, lines }) {
+export async function insertOrderLines(client, { kind, orderId, lines, tenantId = null }) {
   if (!['purchase', 'sale'].includes(kind)) throw new Error('ORDER_KIND_INVALID');
   if (!orderId) throw new Error('ORDER_ID_REQUIRED');
   if (!Array.isArray(lines) || lines.length < 1 || lines.length > 500) throw new Error('ORDER_LINES_INVALID');
-
+  if (kind === 'sale' && !tenantId) throw new Error('ORDER_TENANT_REQUIRED');
   const inserted = [];
   for (const line of lines) {
     if (!line?.productId) throw new Error('PRODUCT_REQUIRED');
@@ -51,10 +51,10 @@ export async function insertOrderLines(client, { kind, orderId, lines }) {
         )
       : await client.query(
           `INSERT INTO sales_order_lines
-           (order_id, product_id, quantity, unit_price, product_unit_id, entered_quantity, conversion_factor, discount, price_note)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+           (order_id, tenant_id, product_id, quantity, unit_price, product_unit_id, entered_quantity, conversion_factor, discount, price_note)
+           VALUES ($1,$10,$2,$3,$4,$5,$6,$7,$8,$9)
            RETURNING id, product_id, quantity, product_unit_id, entered_quantity, conversion_factor, unit_price, discount, price_note`,
-          [orderId, line.productId, stockQuantity, price, unit.id, enteredQuantity, factor, Number(line.discount || 0), line.priceNote || null]
+          [orderId, line.productId, stockQuantity, price, unit.id, enteredQuantity, factor, Number(line.discount || 0), line.priceNote || null, tenantId]
         );
     inserted.push(result.rows[0]);
   }

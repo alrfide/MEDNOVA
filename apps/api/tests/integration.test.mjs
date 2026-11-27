@@ -278,6 +278,128 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.equal(count.rows[0].c, 1);
     });
 
+    await t.test('reviews stay hidden until moderated, then become public', async () => {
+      const catalog = await call('/api/store/products?limit=1');
+      const productId = catalog.data.items?.[0]?.id;
+      assert.ok(productId, 'no published product for review test');
+      const body = { productId, rating: 4, body: `Integration review ${suffix}`, channelCode: 'WEB' };
+      const created = await call('/api/store/reviews', { method: 'POST', session: buyer, body });
+      assert.equal(created.status, 201, JSON.stringify(created.data));
+      const reviewId = created.data.item.id;
+      cleanup(async () => {
+        await db.query('DELETE FROM product_review_votes WHERE review_id=$1', [reviewId]);
+        await db.query('DELETE FROM product_reviews WHERE id=$1', [reviewId]);
+      });
+      const before = await call(`/api/store/products/${productId}/reviews?channel=WEB`);
+      assert.equal(before.status, 200);
+      assert.equal(before.data.summary.count, 0, 'unmoderated review leaked publicly');
+      const duplicate = await call('/api/store/reviews', { method: 'POST', session: buyer, body });
+      assert.equal(duplicate.status, 409, 'duplicate review was accepted');
+      const moderated = await call(`/api/admin/reviews/${reviewId}/moderate`, {
+        method: 'POST', session: admin, body: { status: 'published' },
+      });
+      assert.equal(moderated.status, 200, JSON.stringify(moderated.data));
+      const after = await call(`/api/store/products/${productId}/reviews?channel=WEB`);
+      assert.ok(after.data.items.some((item) => item.id === reviewId), 'published review missing');
+      assert.equal(after.data.summary.count >= 1, true);
+    });
+
+    await t.test('search suggestions, payment methods and SSR metadata are public and bounded', async () => {
+      const catalog = await call('/api/store/products?limit=1');
+      const sku = catalog.data.items?.[0]?.sku;
+      assert.ok(sku);
+      const suggest = await call(`/api/store/suggest?q=${encodeURIComponent(sku)}&limit=8`);
+      assert.equal(suggest.status, 200);
+      assert.ok(suggest.data.items.length > 0);
+      assert.ok(suggest.data.items.length <= 8);
+      const methods = await call('/api/store/payment-methods');
+      assert.equal(methods.status, 200);
+      assert.ok(methods.data.items.some((item) => item.code === 'bank_transfer'));
+      const robots = await call('/robots.txt');
+      assert.equal(robots.status, 200);
+      assert.match(String(robots.data), /Sitemap:/);
+      assert.match(String(robots.data), /Disallow: \/store\/preview\//);
+      const sitemap = await call('/sitemap.xml');
+      assert.equal(sitemap.status, 200);
+      assert.doesNotMatch(String(sitemap.data), /preview/);
+      const store = await call('/store');
+      assert.equal(store.status, 200);
+      const html = String(store.data);
+      assert.match(html, /<link rel="canonical"/);
+      assert.match(html, /application\/ld\+json/);
+      assert.doesNotMatch(html, /\/api\/store\/preview\//);
+    });
+
+    await t.test('bank transfer payment is idempotent and admin-confirmed', async () => {
+      const users = await db.query("SELECT id FROM app_users WHERE username='buyer' LIMIT 1");
+      const buyerUserId = users.rows[0]?.id || buyer.user.id;
+      const orgId = (await db.query('SELECT organization_id FROM user_organizations WHERE user_id=$1 LIMIT 1', [buyerUserId])).rows[0]?.organization_id;
+      assert.ok(orgId, 'buyer is not linked to an organization');
+      const warehouses = await call('/api/db/store/checkout/warehouses', { session: buyer });
+      const catalog = await call('/api/db/store/catalog', { session: buyer });
+      const item = catalog.data.items.find((entry) => Number(entry.available) > 0 && entry.price !== null);
+      assert.ok(item, 'no orderable product for payment test');
+      const order = await call('/api/db/store/orders', {
+        method: 'POST', session: buyer,
+        body: { warehouseId: warehouses.data.items[0].id, lines: [{ productId: item.id, enteredQuantity: 1 }] },
+      });
+      assert.equal(order.status, 201, JSON.stringify(order.data));
+      const orderId = order.data.order.id;
+      cleanup(async () => {
+        await db.query('DELETE FROM payment_events WHERE attempt_id IN (SELECT id FROM payment_attempts WHERE order_id=$1)', [orderId]);
+        await db.query('DELETE FROM payment_attempts WHERE order_id=$1', [orderId]);
+        await db.query('DELETE FROM sales_order_reservations WHERE order_id=$1', [orderId]);
+        await db.query('DELETE FROM sales_order_lines WHERE order_id=$1', [orderId]);
+        await db.query('DELETE FROM sales_orders WHERE id=$1', [orderId]);
+      });
+      const first = await call(`/api/account/orders/${orderId}/payments`, {
+        method: 'POST', session: buyer, body: { providerCode: 'bank_transfer' },
+      });
+      assert.equal(first.status, 201, JSON.stringify(first.data));
+      assert.equal(first.data.attempt.status, 'awaiting_payment');
+      assert.ok(first.data.attempt.reference, 'bank reference missing');
+      const attemptId = first.data.attempt.id;
+      const replay = await call(`/api/account/orders/${orderId}/payments`, {
+        method: 'POST', session: buyer, body: { providerCode: 'bank_transfer' },
+      });
+      assert.equal(replay.status, 200);
+      assert.equal(replay.data.attempt.id, attemptId);
+      const denied = await call(`/api/admin/payments/${attemptId}/confirm`, {
+        method: 'POST', session: buyer, body: { status: 'succeeded' },
+      });
+      assert.equal(denied.status, 403, 'buyer could confirm a payment');
+      const confirmed = await call(`/api/admin/payments/${attemptId}/confirm`, {
+        method: 'POST', session: admin, body: { status: 'succeeded' },
+      });
+      assert.equal(confirmed.status, 200, JSON.stringify(confirmed.data));
+      const status = await call(`/api/account/orders/${orderId}/payment`, { session: buyer });
+      assert.equal(status.data.order.payment_status, 'paid');
+      const log = await call('/api/admin/payments', { session: admin });
+      assert.ok(log.data.items.some((item) => item.id === attemptId), 'payment missing from admin log');
+    });
+
+    await t.test('tenant context helper blocks cross-tenant access', async () => {
+      const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await client.connect();
+      try {
+        const other = randomUUID();
+        await client.query('BEGIN');
+        await client.query('SELECT set_config($1,$2,true)', ['app.tenant_id', other]);
+        await client.query('SELECT set_config($1,NULL,true)', ['app.user_id']);
+        await client.query('SELECT set_config($1,$2,true)', ['app.bypass_tenant', 'false']);
+        const blocked = (await client.query('SELECT app_can_access_tenant($1) AS ok', [randomUUID()])).rows[0].ok;
+        const allowed = (await client.query('SELECT app_can_access_tenant($1) AS ok', [other])).rows[0].ok;
+        assert.equal(blocked, false);
+        assert.equal(allowed, true);
+        await client.query('SELECT set_config($1,$2,true)', ['app.bypass_tenant', 'true']);
+        const bypassed = (await client.query('SELECT app_can_access_tenant($1) AS ok', [randomUUID()])).rows[0].ok;
+        assert.equal(bypassed, true);
+        await client.query('ROLLBACK');
+      } finally {
+        await client.end();
+      }
+    });
+
     await t.test('webhook worker signs and delivers queued jobs', async () => {
       const received = [];
       webhookServer = http.createServer((req, res) => {

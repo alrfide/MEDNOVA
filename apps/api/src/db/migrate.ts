@@ -26,7 +26,10 @@ const migrations=[
   {version:'019_public_storefront_settings',file:path.resolve(here,'../../migrations/019_public_storefront_settings.sql')},
   {version:'020_secure_preview_tokens',file:path.resolve(here,'../../migrations/020_secure_preview_tokens.sql')},
   {version:'021_sellable_stock_view',file:path.resolve(here,'../../migrations/021_sellable_stock_view.sql')},
-  {version:'022_idempotency_keys',file:path.resolve(here,'../../migrations/022_idempotency_keys.sql')}
+  {version:'022_idempotency_keys',file:path.resolve(here,'../../migrations/022_idempotency_keys.sql')},
+  {version:'023_product_reviews',file:path.resolve(here,'../../migrations/023_product_reviews.sql')},
+  {version:'024_payment_providers',file:path.resolve(here,'../../migrations/024_payment_providers.sql')},
+  {version:'025_tenant_rls',file:path.resolve(here,'../../migrations/025_tenant_rls.sql')}
 ];
 export async function migrate(){
  if(!pool) throw new Error('DATABASE_NOT_CONFIGURED');
