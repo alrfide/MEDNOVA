@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {buildJournal,purchaseReceiptJournal,salesCostJournal,customerPaymentJournal,supplierPaymentJournal} from '../apps/api/src/services/financialPosting.mjs';
+import {readFile} from 'node:fs/promises';
+test('journal builder requires balanced one-sided lines',()=>{assert.equal(buildJournal({sourceType:'x',sourceId:'1',description:'x',lines:[{accountCode:'1000',debit:10},{accountCode:'2000',credit:10}]}).totalDebit,10);assert.throws(()=>buildJournal({sourceType:'x',sourceId:'1',description:'x',lines:[{accountCode:'1000',debit:10},{accountCode:'2000',credit:9}]}),/JOURNAL_UNBALANCED/);});
+test('purchase receipt posts inventory against supplier payable',()=>{const j=purchaseReceiptJournal({purchaseOrderId:'po1',lines:[{quantity:3,unitCost:2},{quantity:2,unitCost:4}]});assert.equal(j.totalDebit,14);assert.equal(j.lines[0].accountCode,'1200');assert.equal(j.lines[1].accountCode,'2000');});
+test('sales fulfillment posts cost of goods sold against inventory',()=>{const j=salesCostJournal({salesOrderId:'so1',allocations:[{quantity:2,unitCost:3}]});assert.equal(j.totalCredit,6);assert.equal(j.lines[0].accountCode,'5000');assert.equal(j.lines[1].accountCode,'1200');});
+test('customer and supplier payments use correct cash and payable accounts',()=>{assert.equal(customerPaymentJournal({paymentId:'p1',amount:5,method:'bank'}).lines[0].accountCode,'1010');assert.equal(supplierPaymentJournal({paymentId:'p2',amount:5}).lines[0].accountCode,'2000');});
+test('stage 35 schema enforces source idempotency and balanced journal totals',async()=>{const s=await readFile(new URL('../apps/api/migrations/002_accounting.sql',import.meta.url),'utf8');assert.match(s,/UNIQUE\(source_type,source_id\)/);assert.match(s,/CHECK\(total_debit=total_credit\)/);assert.match(s,/REFERENCES chart_accounts/);});
+test('stage 35 migration runner applies both versions in order',async()=>{const s=await readFile(new URL('../apps/api/src/db/migrate.ts',import.meta.url),'utf8');assert.ok(s.indexOf('001_initial')<s.indexOf('002_accounting'));assert.match(s,/for\(const item of migrations\)/);});

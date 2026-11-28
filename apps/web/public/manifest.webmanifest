@@ -1,0 +1,15 @@
+{
+  "name": "MEDNOVA | التجارة الطبية الذكية",
+  "short_name": "MEDNOVA",
+  "description": "منصة إدارة وتجارة الأدوية والمستلزمات الطبية",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f8fb",
+  "theme_color": "#0b3d66",
+  "icons": [
+    { "src": "/mednova-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

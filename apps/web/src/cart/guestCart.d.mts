@@ -1,0 +1,21 @@
+export type CartLine = {
+  productId: string;
+  sku: string;
+  name: string;
+  price: number;
+  quantity: number;
+};
+export const GUEST_CART_KEY: string;
+export const BUYER_CART_KEY: string;
+export function clampQuantity(value: unknown): number;
+export function normalizeLine(raw: unknown): CartLine | null;
+export function loadGuestCart(): CartLine[];
+export function saveGuestCart(lines: CartLine[]): CartLine[];
+export function clearGuestCart(): [];
+export function loadBuyerCart(): CartLine[];
+export function saveBuyerCart(lines: CartLine[]): CartLine[];
+export function mergeCartLines(...groups: unknown[]): CartLine[];
+export function addCartLine(lines: CartLine[], nextLine: unknown, key?: string): CartLine[];
+export function updateCartQuantity(lines: CartLine[], productId: string, quantity: unknown, key?: string): CartLine[];
+export function removeCartLine(lines: CartLine[], productId: string, key?: string): CartLine[];
+export function consumeGuestCartIntoBuyerCart(): CartLine[];
