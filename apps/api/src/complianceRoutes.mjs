@@ -7,7 +7,8 @@ const uuid = z.string().uuid();
 const fail = (res, status, error) => res.status(status).json({ error });
 const safeUrl = (value) => {
   const url = String(value || '').trim();
-  return /^https?:\/\/[^\s<>"']+$/i.test(url) || url.startsWith('/') ? url : '';
+  // No protocol-relative `//host`, backslash tricks, data: URIs or markup.
+  return /^https?:\/\/[^\s<>"'\\]+$/i.test(url) || /^\/(?![\/\\])[^\s<>"'\\]*$/.test(url) ? url : '';
 };
 const audit = (client, actorId, action, entityType, entityId, metadata) =>
   client.query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',

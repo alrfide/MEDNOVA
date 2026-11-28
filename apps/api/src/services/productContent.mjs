@@ -26,11 +26,14 @@ function localizedText(value, max = 8000) {
   return '';
 }
 
+// Only absolute http(s) URLs or single-slash local paths. Protocol-relative
+// `//host`, backslash variants and data: URIs must never become an image src
+// or a guide link: they can silently redirect a guest to an external host.
 function safeUrl(value) {
   const url = localizedText(value, 2000).trim();
-  if (!/^(https?:\/\/|\/|data:image\/)/i.test(url)) return '';
-  if (/[\s<>"']/.test(url)) return '';
-  return url;
+  if (/^https?:\/\/[^\s<>"'\\]+$/i.test(url)) return url;
+  if (/^\/(?![\/\\])[^\s<>"'\\]*$/.test(url)) return url;
+  return '';
 }
 
 // Embed URLs are constructed here from a provider + validated id. The client
@@ -103,6 +106,7 @@ export function mapModules(rows, documents = {}, options = {}) {
     const config = parseJ(row.config);
     const base = {
       id: row.id, moduleType: row.module_type, code: row.code,
+      channelId: row.channel_id ? scalar(row.channel_id) : null,
       title: scalar(row.title), titleEn: scalar(row.title_en),
       sortOrder: Number(row.sort_order || 0), publishedVersion: Number(row.published_version || 0),
     };
@@ -129,10 +133,13 @@ export async function publishedModules(query, productId, channelId) {
   return mapModules(unique, await documentMap(query, productId, true));
 }
 
-export async function draftModules(query, productId) {
-  const rows = (await query(`SELECT id,product_id,module_type,code,title,title_en,config,visible,
+export async function draftModules(query, productId, moduleId) {
+  const params = [productId];
+  let scope = '';
+  if (moduleId) { params.push(moduleId); scope = ` AND id=$${params.length}`; }
+  const rows = (await query(`SELECT id,product_id,channel_id,module_type,code,title,title_en,config,visible,
     sort_order,status,published_version FROM product_content_modules WHERE product_id=$1
-    AND visible=true ORDER BY sort_order,code LIMIT 100`, [productId])).rows;
+    AND visible=true${scope} ORDER BY sort_order,code LIMIT 100`, params)).rows;
   return mapModules(rows, await documentMap(query, productId, false), { preview: true });
 }
 

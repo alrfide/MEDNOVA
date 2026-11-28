@@ -159,13 +159,15 @@ function optionList(facet: AnyRecord, locale: string): {value: string; label: st
 
 function normalizeImage(value: any): string {
   const url = textOf(Array.isArray(value) ? value[0] : value, 'ar').trim();
-  return /^(https?:|\/|data:image\/)/i.test(url) ? url : '';
+  return /^https?:\/\/[^\s<>"'\\]+$/i.test(url) || /^\/(?![\/\\])[^\s<>"'\\]*$/.test(url) ? url : '';
 }
 
-// Published document links use the same narrow URL allowlist as images.
+// Images, guides and document links share one narrow allowlist: absolute
+// http(s) or a single-slash local path. Protocol-relative `//host`, backslash
+// variants, data: URIs and markup are rejected before React sees them.
 function safeDocumentHref(value: any): string {
   const url = textOf(value, 'ar').trim();
-  return /^https?:\/\/[^\s<>"']+$/i.test(url) || url.startsWith('/') ? url : '';
+  return /^https?:\/\/[^\s<>"'\\]+$/i.test(url) || /^\/(?![\/\\])[^\s<>"'\\]*$/.test(url) ? url : '';
 }
 
 // Video embeds are only ever built server-side from a provider + id. Recheck

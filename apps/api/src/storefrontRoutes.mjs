@@ -236,7 +236,7 @@ export function registerStorefrontRoutes({ app, query }) {
         AND p.can_sell=true AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)`,
       [token.product_id])).rows[0];
       if (!product) return fail(res, 404, 'PRODUCT_NOT_AVAILABLE');
-      const modules = await draftModules(query, token.product_id);
+      const modules = await draftModules(query, token.product_id, token.module_id);
       const previewChannel = await channelFor(req);
       return res.json({
         preview: true, productId: product.id, contentModules: modules,

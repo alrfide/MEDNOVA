@@ -160,7 +160,8 @@ export default function ProductContentWorkspace({ notify }: { notify: Notify }) 
         <h5>{productName || 'لم يُختر صنف'} · الوحدات ({items.length})</h5>
         <div className="ac-blocks">{items.map((row) => <div className="ac-block" key={row.id}>
           <span className="ac-block-type">{row.module_type}</span><b>{row.title || row.code}</b>
-          <small>{row.status === 'published' ? `منشور v${row.published_version}` : 'مسودة'} · {row.visible ? 'ظاهر' : 'مخفي'} · ترتيب {row.sort_order}</small>
+          <small>{row.status === 'published' ? `منشور v${row.published_version}` : 'مسودة'} · {row.visible ? 'ظاهر' : 'مخفي'} · ترتيب {row.sort_order}
+            {row.status === 'published' && String(row.updated_at || '') > String(row.published_at || '') ? ' · تعديلات بانتظار النشر' : ''}</small>
           <button title="تعديل" disabled={!productId} onClick={() => startEdit(row)}><Pencil size={12} /></button>
           <button title="نشر" disabled={!productId || busy} onClick={() => void action(`/api/admin/product-content/${row.id}/publish`, 'تم نشر الوحدة.')}><Send size={12} /></button>
           <button title="إلغاء النشر" disabled={!productId || busy} onClick={() => void action(`/api/admin/product-content/${row.id}/unpublish`, 'تم إلغاء نشر الوحدة.')}><Eye size={12} /></button>

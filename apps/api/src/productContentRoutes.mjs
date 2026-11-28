@@ -26,10 +26,12 @@ export function registerProductContentRoutes({ app, auth, allow, query }) {
     if (!uuid.safeParse(id).success) { fail(res, 400, 'INVALID_ID'); return false; }
     return true;
   };
+  // Audit loss is an operational failure, not a silent no-op: regulated
+  // authoring actions must be traceable even when the audit insert fails.
   const audit = (actorId, action, entityId, metadata = {}) => query(
     'INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',
     [actorId, action, 'product_content_module', entityId, metadata],
-  ).catch(() => {});
+  ).catch((error) => console.error('MEDNOVA product-content audit write failed:', error?.message || 'unknown error'));
   const moduleInput = z.object({
     moduleType: z.enum(MODULE_TYPES),
     code: z.string().trim().min(1).max(60).regex(/^[A-Za-z0-9_-]+$/),
@@ -142,10 +144,16 @@ export function registerProductContentRoutes({ app, auth, allow, query }) {
     const documents = await approvedProductDocuments(query, existing.product_id);
     const config = validateConfig(existing.module_type, existing.config, Object.keys(documents));
     const version = Number(existing.published_version || 0) + 1;
+    // Freeze every field the public view reads. Draft edits after this point
+    // cannot change code, title, channel, order or visibility for guests.
     const updated = await query(`UPDATE product_content_modules SET status='published',published_config=$2,
-      published_title=$3,published_title_en=$4,published_version=$5,published_at=now(),published_by=$6,updated_at=now()
+      published_title=$3,published_title_en=$4,published_version=$5,published_at=now(),published_by=$6,
+      published_module_type=$7,published_code=$8,published_channel_id=$9,published_sort_order=$10,
+      published_visible=$11,updated_at=now()
       WHERE id=$1 RETURNING *`,
-    [req.params.id, j(config), existing.title || null, existing.title_en || null, version, req.user.sub]);
+    [req.params.id, j(config), existing.title || null, existing.title_en || null, version, req.user.sub,
+      existing.module_type, existing.code, existing.channel_id || null,
+      Number(existing.sort_order || 0), existing.visible]);
     // A publish invalidates preview links for the product, like page publishing.
     await revokeProductPreviews(existing.product_id);
     await audit(req.user.sub, 'product_content_published', req.params.id, { version, productId: existing.product_id });
@@ -165,9 +173,11 @@ export function registerProductContentRoutes({ app, auth, allow, query }) {
     if (!validId(req.params.id, res)) return;
     const existing = await requireModule(req.params.id);
     const token = randomBytes(24).toString('hex');
-    await query(`INSERT INTO preview_tokens(token,product_id,created_by,expires_at)
-      VALUES($1,$2,$3,now() + interval '30 minutes')`, [hashToken(token), existing.product_id, req.user.sub]);
-    audit(req.user.sub, 'product_content_preview_issued', req.params.id, { productId: existing.product_id });
+    // Scope the bearer credential to this module; other drafts stay private.
+    await query(`INSERT INTO preview_tokens(token,product_id,module_id,created_by,expires_at)
+      VALUES($1,$2,$3,$4,now() + interval '30 minutes')`,
+    [hashToken(token), existing.product_id, existing.id, req.user.sub]);
+    await audit(req.user.sub, 'product_content_preview_issued', req.params.id, { productId: existing.product_id });
     res.status(201).json({ token, url: `/store/preview/${token}`, expiresInMinutes: 30 });
   }));
 
@@ -218,12 +228,19 @@ export function registerProductContentRoutes({ app, auth, allow, query }) {
     const { eventType, productId, moduleId, channelCode, target } = parsed.data;
     if (target && !eventTargets[eventType].includes(target)) throw bad('INVALID_EVENT_TARGET');
     if (eventType === 'product_view' && moduleId) throw bad('INVALID_EVENT_TARGET');
-    const product = await query(`SELECT 1 FROM products p WHERE p.id=$1 AND p.active=true AND p.status='active'
-      AND p.can_sell=true AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)`, [productId]);
+    const [product, channel] = await Promise.all([
+      query(`SELECT 1 FROM products p WHERE p.id=$1 AND p.active=true AND p.status='active'
+        AND p.can_sell=true AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)`, [productId]),
+      query('SELECT 1 FROM store_channels WHERE code=$1 AND active=true', [channelCode]),
+    ]);
     if (!product.rowCount) throw bad('PRODUCT_NOT_AVAILABLE', 404);
+    // Reject unknown channel tokens so public traffic cannot pollute aggregates.
+    if (!channel.rowCount) throw bad('INVALID_CHANNEL');
     if (moduleId) {
+      // Validate against the published snapshot, not the editable draft:
+      // a hidden draft must not disable events for a still-visible module.
       const module = await query(`SELECT 1 FROM product_content_modules WHERE id=$1 AND product_id=$2
-        AND status='published' AND visible=true`, [moduleId, productId]);
+        AND status='published' AND published_visible=true`, [moduleId, productId]);
       if (!module.rowCount) throw bad('MODULE_NOT_AVAILABLE', 404);
     }
     await query(`INSERT INTO storefront_interactions(product_id,module_id,channel_code,event_type,target)
@@ -260,4 +277,13 @@ export function registerProductContentRoutes({ app, auth, allow, query }) {
     ]);
     res.json({ days, total: Number(total.rows[0]?.total || 0), summary: summary.rows, recent: recent.rows });
   }));
+
+  // Bounded storage, not just bounded fields: prune old anonymous counters.
+  // Runs unattended, accepts no input, and never touches audit_events.
+  const retentionDays = Math.min(Math.max(Number(process.env.TELEMETRY_RETENTION_DAYS) || 180, 30), 730);
+  const retentionTimer = setInterval(() => {
+    query("DELETE FROM storefront_interactions WHERE created_at < now() - ($1::int || ' days')::interval", [retentionDays])
+      .catch((error) => console.error('MEDNOVA telemetry retention failed:', error?.message || 'unknown error'));
+  }, 6 * 60 * 60_000);
+  retentionTimer.unref?.();
 }

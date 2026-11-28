@@ -679,16 +679,25 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
 
       const draftPreview = await call(`/api/admin/product-content/${moduleId}/preview`, { method: 'POST', session: admin, body: {} });
       assert.equal(draftPreview.status, 201, JSON.stringify(draftPreview.data));
-      const tokenRow = await db.query('SELECT token,product_id FROM preview_tokens WHERE token=$1', [hashToken(draftPreview.data.token)]);
+      // A second draft created after issuance must stay outside the token.
+      const otherDraft = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'safety', code: `OTHER_${suffix}`, config: { body: `OTHER_DRAFT_${suffix}` } },
+      });
+      assert.equal(otherDraft.status, 201, JSON.stringify(otherDraft.data));
+      const tokenRow = await db.query('SELECT token,product_id,module_id FROM preview_tokens WHERE token=$1', [hashToken(draftPreview.data.token)]);
       assert.equal(tokenRow.rowCount, 1, 'raw product preview token was persisted instead of its hash');
       assert.equal(tokenRow.rows[0].token, hashToken(draftPreview.data.token));
       assert.equal(tokenRow.rows[0].product_id, productId);
+      assert.equal(tokenRow.rows[0].module_id, moduleId, 'preview token must be scoped to one module');
       const previewHeaders = { 'X-Test-Client': `content-${suffix.toLowerCase()}` };
       const preview = await call(`/api/store/preview/${draftPreview.data.token}`, { headers: previewHeaders });
       assert.equal(preview.status, 200, JSON.stringify(preview.data));
       assert.equal(preview.data.preview, true);
       assert.equal(preview.data.productId, productId);
       assert.ok(preview.data.contentModules.some((entry) => entry.config.body === edited), 'preview hid the draft edit');
+      assert.equal(preview.data.contentModules.length, 1, 'preview token leaked another module draft');
+      assert.ok(!JSON.stringify(preview.data).includes(`OTHER_DRAFT_${suffix}`), 'unscoped draft body leaked into preview');
       assert.equal((preview.data.blocks || []).length, 0, 'content modules leaked into the generic page renderer');
 
       const republished = await call(`/api/admin/product-content/${moduleId}/publish`, { method: 'POST', session: admin, body: {} });
@@ -711,6 +720,12 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       });
       assert.equal(badGuide.status, 400);
       assert.equal(badGuide.data.error, 'INVALID_GUIDE_DOCUMENT');
+      const badImage = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'image', code: `BADIMG_${suffix}`, config: { src: '//evil.example/track.png' } },
+      });
+      assert.equal(badImage.status, 400);
+      assert.equal(badImage.data.error, 'INVALID_IMAGE_URL', 'protocol-relative images must be rejected');
 
       const video = await call(`/api/admin/products/${productId}/content`, {
         method: 'POST', session: admin,
@@ -763,6 +778,67 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       const generalDetail = await call(`/api/store/products/${productId}`);
       assert.equal(generalDetail.data.item.contentModules.find((entry) => entry.code === code).config.body, edited);
 
+      // Every public-facing metadata field is frozen until a new publish.
+      const metaCode = `META_${suffix}`;
+      const meta = await call(`/api/admin/products/${productId}/content`, {
+        method: 'POST', session: admin,
+        body: { moduleType: 'rich_text', code: metaCode, title: 'العنوان الأصلي', config: { body: `META_BODY_${suffix}` }, sortOrder: 2 },
+      });
+      assert.equal(meta.status, 201, JSON.stringify(meta.data));
+      assert.equal((await call(`/api/admin/product-content/${meta.data.item.id}/publish`, {
+        method: 'POST', session: admin, body: {},
+      })).status, 200);
+      const metaPatch = await call(`/api/admin/product-content/${meta.data.item.id}`, {
+        method: 'PATCH', session: admin,
+        body: { title: 'عنوان مسودة جديد', code: `RENAMED_${suffix}`, sortOrder: 91, visible: false },
+      });
+      assert.equal(metaPatch.status, 200, JSON.stringify(metaPatch.data));
+      const drift = await call(`/api/store/products/${productId}`);
+      const driftModule = drift.data.item.contentModules.find((entry) => entry.id === meta.data.item.id);
+      assert.ok(driftModule, 'a draft visibility edit removed a published module');
+      assert.equal(driftModule.title, 'العنوان الأصلي', 'draft title leaked into the public snapshot');
+      assert.equal(driftModule.code, metaCode, 'draft code leaked into the public snapshot');
+      assert.equal(driftModule.sortOrder, 2, 'draft order leaked into the public snapshot');
+      const pendingEvent = await call('/api/store/telemetry', {
+        method: 'POST', body: { eventType: 'module_click', productId, moduleId: meta.data.item.id, channelCode: 'WEB', target: 'module' },
+      });
+      assert.equal(pendingEvent.status, 201, 'a hidden draft flag invalidated a still-public module');
+      assert.equal((await call(`/api/admin/product-content/${meta.data.item.id}/publish`, {
+        method: 'POST', session: admin, body: {},
+      })).status, 200);
+      const hidden = await call(`/api/store/products/${productId}`);
+      assert.ok(!hidden.data.item.contentModules.some((entry) => entry.id === meta.data.item.id), 'hidden snapshot stayed public');
+      assert.equal((await call(`/api/admin/product-content/${meta.data.item.id}`, {
+        method: 'PATCH', session: admin, body: { visible: true },
+      })).status, 200);
+      assert.equal((await call(`/api/admin/product-content/${meta.data.item.id}/publish`, {
+        method: 'POST', session: admin, body: {},
+      })).status, 200);
+      const republishedMeta = await call(`/api/store/products/${productId}`);
+      const freshModule = republishedMeta.data.item.contentModules.find((entry) => entry.id === meta.data.item.id);
+      assert.equal(freshModule.title, 'عنوان مسودة جديد');
+      assert.equal(freshModule.code, `RENAMED_${suffix}`);
+      assert.equal(freshModule.sortOrder, 91);
+      // Channel targeting is snapshot-bound too: a draft patch cannot move a
+      // live module into another channel before it is published again.
+      assert.equal((await call(`/api/admin/product-content/${meta.data.item.id}`, {
+        method: 'PATCH', session: admin, body: { channelId: channel.data.item.id },
+      })).status, 200);
+      const beforeChannelPublish = await call(`/api/store/products/${productId}?channel=${channelCode}`);
+      const generalBeforePublish = await call(`/api/store/products/${productId}`);
+      assert.equal(beforeChannelPublish.data.item.contentModules.find((entry) => entry.id === meta.data.item.id)?.channelId, null,
+        'draft channel targeting leaked before publish');
+      assert.ok(generalBeforePublish.data.item.contentModules.some((entry) => entry.id === meta.data.item.id),
+        'draft channel targeting removed the general module before publish');
+      assert.equal((await call(`/api/admin/product-content/${meta.data.item.id}/publish`, {
+        method: 'POST', session: admin, body: {},
+      })).status, 200);
+      const afterChannelPublish = await call(`/api/store/products/${productId}?channel=${channelCode}`);
+      assert.equal(afterChannelPublish.data.item.contentModules.find((entry) => entry.id === meta.data.item.id)?.channelId,
+        channel.data.item.id, 'published channel targeting did not take effect');
+      assert.ok(!(await call(`/api/store/products/${productId}`)).data.item.contentModules.some((entry) => entry.id === meta.data.item.id),
+        'channel-specific module leaked into the general storefront');
+
       // Telemetry is the only anonymous POST: bounded tokens, no identity.
       const event = await call('/api/store/telemetry', {
         method: 'POST', body: { eventType: 'product_view', productId, channelCode: 'WEB' },
@@ -776,6 +852,11 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
         method: 'POST', body: { eventType: 'video_play', productId, channelCode: 'WEB', target: 'https://evil.example/x' },
       });
       assert.equal(invalidTarget.status, 400);
+      const invalidChannel = await call('/api/store/telemetry', {
+        method: 'POST', body: { eventType: 'product_view', productId, channelCode: 'UNKNOWNCHANNEL' },
+      });
+      assert.equal(invalidChannel.status, 400);
+      assert.equal(invalidChannel.data.error, 'INVALID_CHANNEL', 'unknown channel codes must not pollute aggregates');
       const columns = await db.query("SELECT column_name FROM information_schema.columns WHERE table_name='storefront_interactions'");
       const columnNames = columns.rows.map((row) => row.column_name);
       assert.ok(!columnNames.includes('ip') && !columnNames.includes('user_id') && !columnNames.includes('payload'), 'telemetry persisted identity or free-form data');
