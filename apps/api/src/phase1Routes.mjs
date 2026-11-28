@@ -709,10 +709,18 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
         await c.query('UPDATE products SET profile_id=$2, custom_fields=custom_fields||$3::jsonb WHERE id=$1',
           [product.id, profile.id, JSON.stringify({ profile_code: profile.code, profile_values: profileValues })]);
         for (const [code, value] of Object.entries(profileValues)) {
-          await c.query(`INSERT INTO product_profile_values(product_id,profile_id,field_code,value,value_label)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT(product_id,field_code) DO UPDATE SET
-              value=EXCLUDED.value,value_label=EXCLUDED.value_label,updated_at=now()`,
-            [product.id, profile.id, code, JSON.stringify(value), profileLabels[code] || null]);
+          const explicit = !!d.values && Object.prototype.hasOwnProperty.call(d.values, code);
+          const source = explicit ? 'manual' : 'template_default';
+          const status = explicit ? 'reviewed' : 'suggested';
+          const rawText = explicit ? JSON.stringify(d.values[code]) : null;
+          await c.query(`INSERT INTO product_profile_values
+            (product_id,profile_id,field_code,value,value_label,source,confidence,verification_status,raw_value,updated_by)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(product_id,field_code) DO UPDATE SET
+              value=EXCLUDED.value,value_label=EXCLUDED.value_label,source=EXCLUDED.source,
+              confidence=EXCLUDED.confidence,verification_status=EXCLUDED.verification_status,
+              raw_value=EXCLUDED.raw_value,updated_by=EXCLUDED.updated_by,updated_at=now()`,
+            [product.id, profile.id, code, JSON.stringify(value), profileLabels[code] || null,
+              source, explicit ? 1 : null, status, rawText, req.user.sub]);
         }
         for (const attr of d.customAttributes || []) {
           await c.query(`INSERT INTO product_custom_attributes
@@ -743,6 +751,206 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
       if (e?.status) return fail(res, e.status, e.message);
       return fail(res, e?.code === '23505' ? 409 : 500,
         e?.code === '23505' ? 'SKU_OR_BARCODE_EXISTS' : 'SMART_PRODUCT_CREATE_FAILED');
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Field-level provenance, editing and verification of profile values
+  // -------------------------------------------------------------------------
+  const provenanceSources = ['manual', 'import', 'enrichment', 'manufacturer_label', 'ifu', 'sds',
+    'certificate', 'registration', 'manufacturer_site', 'catalog', 'other', 'legacy', 'suggestion', 'template_default'];
+  const evidenceSourceTypes = ['manufacturer_label', 'ifu', 'sds', 'certificate', 'registration',
+    'manufacturer_site', 'catalog', 'import', 'manual', 'other'];
+  const verificationStates = ['confirmed', 'reviewed', 'suggested', 'conflicting', 'not_applicable', 'unknown'];
+  const sourceTypeFor = (source) => evidenceSourceTypes.includes(source) ? source : 'catalog';
+
+  const profileValueLabel = (resolved) => {
+    if (resolved === null || resolved === undefined) return null;
+    if (Array.isArray(resolved)) return resolved.map((x) => x?.label || x?.name || String(x)).join('، ') || null;
+    if (typeof resolved === 'object') return resolved.label || resolved.name || JSON.stringify(resolved);
+    return String(resolved);
+  };
+
+  app.get('/api/db/products/:id/profile-values', ...readAll, async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_PRODUCT_ID');
+    try {
+      const product = (await query(`SELECT p.id,p.profile_id,pp.code AS profile_code,pp.name AS profile_name
+        FROM products p LEFT JOIN product_profiles pp ON pp.id=p.profile_id WHERE p.id=$1`, [req.params.id])).rows[0];
+      if (!product) return fail(res, 404, 'PRODUCT_NOT_FOUND');
+      const [fields, values, evidence, conflicts] = await Promise.all([
+        product.profile_id
+          ? query('SELECT * FROM profile_fields WHERE profile_id=$1 AND active=true ORDER BY sort_order,code', [product.profile_id])
+          : Promise.resolve({ rows: [] }),
+        query(`SELECT ppv.*, u.full_name AS updated_by_name, vu.full_name AS verified_by_name
+          FROM product_profile_values ppv
+          LEFT JOIN app_users u ON u.id=ppv.updated_by
+          LEFT JOIN app_users vu ON vu.id=ppv.verified_by
+          WHERE ppv.product_id=$1 ORDER BY ppv.field_code`, [req.params.id]),
+        query(`SELECT e.*, u.full_name AS created_by_name FROM attribute_evidence e
+          LEFT JOIN app_users u ON u.id=e.created_by
+          WHERE e.product_id=$1 ORDER BY e.created_at DESC LIMIT 300`, [req.params.id]),
+        query(`SELECT c.*, u.full_name AS created_by_name FROM attribute_conflicts c
+          LEFT JOIN app_users u ON u.id=c.created_by
+          WHERE c.product_id=$1 AND c.status='open' ORDER BY c.created_at DESC`, [req.params.id]),
+      ]);
+      res.json({
+        product: { id: product.id, profileId: product.profile_id },
+        profile: product.profile_id ? { id: product.profile_id, code: product.profile_code, name: product.profile_name } : null,
+        fields: fields.rows, values: values.rows, evidence: evidence.rows, conflicts: conflicts.rows,
+      });
+    } catch { return fail(res, 500, 'PROFILE_VALUES_QUERY_FAILED'); }
+  });
+
+  const profileValuePatchSchema = z.object({
+    value: z.any().optional(),
+    valueLabel: z.string().trim().max(300).nullable().optional(),
+    source: z.enum(provenanceSources).optional(),
+    confidence: z.number().min(0).max(1).nullable().optional(),
+    verificationStatus: z.enum(verificationStates).optional(),
+    sourceType: z.enum(evidenceSourceTypes).optional(),
+    sourceRef: z.string().max(300).nullable().optional(),
+    sourceUrl: z.string().max(600).nullable().optional(),
+    sourceFile: z.string().max(300).nullable().optional(),
+    sourcePage: z.string().max(40).nullable().optional(),
+    sourceRegion: z.string().max(120).nullable().optional(),
+    rawValue: z.string().max(2000).nullable().optional(),
+    normalizedValue: z.string().max(2000).nullable().optional(),
+    unitOriginal: z.string().max(40).nullable().optional(),
+    unitNormalized: z.string().max(40).nullable().optional(),
+    reason: z.string().max(500).optional(),
+    force: z.boolean().optional(),
+  }).strict();
+
+  app.patch('/api/db/products/:id/profile-values/:fieldCode', ...admin, async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_PRODUCT_ID');
+    const parsed = profileValuePatchSchema.safeParse(req.body || {});
+    if (!parsed.success) return fail(res, 400, 'INVALID_PROFILE_VALUE_PATCH');
+    const body = parsed.data;
+    try {
+      const result = await withTransaction(async (c) => {
+        const product = (await c.query('SELECT id,profile_id FROM products WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
+        if (!product) throw Object.assign(new Error('PRODUCT_NOT_FOUND'), { status: 404 });
+        if (!product.profile_id) throw Object.assign(new Error('PRODUCT_HAS_NO_PROFILE'), { status: 400 });
+        const field = (await c.query('SELECT * FROM profile_fields WHERE profile_id=$1 AND code=$2', [product.profile_id, req.params.fieldCode])).rows[0];
+        if (!field) throw Object.assign(new Error('UNKNOWN_PROFILE_FIELD'), { status: 404 });
+        const current = (await c.query('SELECT * FROM product_profile_values WHERE product_id=$1 AND field_code=$2 FOR UPDATE',
+          [req.params.id, req.params.fieldCode])).rows[0] || null;
+
+        const hasValue = Object.prototype.hasOwnProperty.call(body, 'value');
+        let nextValue = current?.value ?? null;
+        let nextLabel = current?.value_label ?? null;
+        if (hasValue) {
+          const resolved = await resolveSmartValue(c, field, body.value);
+          nextValue = resolved === null ? null
+            : Array.isArray(resolved) ? resolved.map((x) => x?.id ?? x) : (resolved?.id ?? resolved);
+          nextLabel = body.valueLabel !== undefined ? body.valueLabel : profileValueLabel(resolved);
+        } else if (body.valueLabel !== undefined) {
+          nextLabel = body.valueLabel;
+        }
+
+        const valueChanged = JSON.stringify(nextValue) !== JSON.stringify(current?.value ?? null);
+        if (current?.verification_status === 'confirmed' && valueChanged) {
+          if (!body.force) throw Object.assign(new Error('CONFIRMED_VALUE_LOCKED'), { status: 409 });
+          if (!body.reason || !body.reason.trim()) {
+            throw Object.assign(new Error('CONFIRMED_VALUE_CHANGE_REASON_REQUIRED'), { status: 400 });
+          }
+        }
+        const status = body.verificationStatus || (valueChanged ? 'reviewed' : (current?.verification_status || 'unknown'));
+        if (['confirmed', 'reviewed'].includes(status) && (nextValue === null || nextValue === undefined || nextValue === '')) {
+          throw Object.assign(new Error('VALUE_REQUIRED_BEFORE_VERIFICATION'), { status: 400 });
+        }
+        const source = body.source || current?.source || 'manual';
+        const confidence = body.confidence !== undefined ? body.confidence
+          : (source === 'manual' && !current ? 1 : (current?.confidence ?? null));
+        const rawValue = body.rawValue !== undefined ? body.rawValue
+          : (hasValue ? (typeof body.value === 'string' ? body.value : JSON.stringify(body.value)) : (current?.raw_value ?? null));
+        const normalizedValue = body.normalizedValue !== undefined ? body.normalizedValue
+          : (nextValue === null || nextValue === undefined ? null : JSON.stringify(nextValue));
+        const verified = ['confirmed', 'reviewed'].includes(status);
+
+        const evidence = (await c.query(`INSERT INTO attribute_evidence
+          (product_id,field_code,source_type,source_ref,source_url,source_file,source_page,source_region,
+           raw_value,normalized_value,unit_original,unit_normalized,confidence,verification_status,
+           verified_by,verified_at,notes,created_by)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+        [req.params.id, req.params.fieldCode, body.sourceType || sourceTypeFor(source), body.sourceRef || null,
+          body.sourceUrl || null, body.sourceFile || null, body.sourcePage || null, body.sourceRegion || null,
+          rawValue, normalizedValue, body.unitOriginal || null, body.unitNormalized || null,
+          confidence, status, verified ? req.user.sub : null, verified ? new Date().toISOString() : null,
+          body.reason || null, req.user.sub])).rows[0];
+
+        const row = (await c.query(`INSERT INTO product_profile_values
+          (product_id,profile_id,field_code,value,value_label,source,confidence,verification_status,
+           raw_value,normalized_value,evidence_id,verified_by,verified_at,updated_by)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+          ON CONFLICT(product_id,field_code) DO UPDATE SET
+            value=EXCLUDED.value,value_label=EXCLUDED.value_label,source=EXCLUDED.source,
+            confidence=EXCLUDED.confidence,verification_status=EXCLUDED.verification_status,
+            raw_value=EXCLUDED.raw_value,normalized_value=EXCLUDED.normalized_value,
+            evidence_id=EXCLUDED.evidence_id,verified_by=EXCLUDED.verified_by,
+            verified_at=EXCLUDED.verified_at,updated_by=EXCLUDED.updated_by,updated_at=now()
+          RETURNING *`,
+        [req.params.id, product.profile_id, req.params.fieldCode, JSON.stringify(nextValue), nextLabel,
+          source, confidence, status, rawValue, normalizedValue, evidence.id,
+          verified ? req.user.sub : null, verified ? new Date().toISOString() : null, req.user.sub])).rows[0];
+
+        await audit(req.user.sub, 'product_profile_value_updated', 'product', req.params.id, {
+          fieldCode: req.params.fieldCode, oldValue: current?.value ?? null, newValue: nextValue,
+          oldStatus: current?.verification_status ?? null, newStatus: status,
+          source, confidence, reason: body.reason || null, evidenceId: evidence.id,
+        });
+        return { field: { code: field.code, label: field.label }, value: row, evidence };
+      });
+      res.json(result);
+    } catch (e) {
+      if (e?.status) return fail(res, e.status, e.message);
+      return fail(res, 500, 'PROFILE_VALUE_UPDATE_FAILED');
+    }
+  });
+
+  app.post('/api/db/products/:id/profile-values/:fieldCode/verify', ...admin, async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_PRODUCT_ID');
+    const parsed = z.object({
+      status: z.enum(verificationStates),
+      note: z.string().max(500).optional(),
+      confidence: z.number().min(0).max(1).nullable().optional(),
+    }).strict().safeParse(req.body || {});
+    if (!parsed.success) return fail(res, 400, 'INVALID_VERIFICATION_REQUEST');
+    const body = parsed.data;
+    try {
+      const result = await withTransaction(async (c) => {
+        const product = (await c.query('SELECT id,profile_id FROM products WHERE id=$1 FOR UPDATE', [req.params.id])).rows[0];
+        if (!product) throw Object.assign(new Error('PRODUCT_NOT_FOUND'), { status: 404 });
+        if (!product.profile_id) throw Object.assign(new Error('PRODUCT_HAS_NO_PROFILE'), { status: 400 });
+        const field = (await c.query('SELECT * FROM profile_fields WHERE profile_id=$1 AND code=$2', [product.profile_id, req.params.fieldCode])).rows[0];
+        if (!field) throw Object.assign(new Error('UNKNOWN_PROFILE_FIELD'), { status: 404 });
+        const current = (await c.query('SELECT * FROM product_profile_values WHERE product_id=$1 AND field_code=$2 FOR UPDATE',
+          [req.params.id, req.params.fieldCode])).rows[0];
+        if (!current) throw Object.assign(new Error('PROFILE_VALUE_NOT_FOUND'), { status: 404 });
+        if (['confirmed', 'reviewed'].includes(body.status) && (current.value === null || current.value === undefined || current.value === '')) {
+          throw Object.assign(new Error('VALUE_REQUIRED_BEFORE_VERIFICATION'), { status: 400 });
+        }
+        const verified = ['confirmed', 'reviewed'].includes(body.status);
+        const confidence = body.confidence !== undefined ? body.confidence : current.confidence;
+        const row = (await c.query(`UPDATE product_profile_values SET
+            verification_status=$3, confidence=$4, verified_by=$5, verified_at=$6, updated_by=$5, updated_at=now()
+          WHERE product_id=$1 AND field_code=$2 RETURNING *`,
+        [req.params.id, req.params.fieldCode, body.status, confidence,
+          verified ? req.user.sub : null, verified ? new Date().toISOString() : null])).rows[0];
+        if (current.evidence_id) {
+          await c.query('UPDATE attribute_evidence SET verification_status=$2, confidence=COALESCE($3,confidence), verified_by=$4, verified_at=$5 WHERE id=$1',
+            [current.evidence_id, body.status, body.confidence ?? null, verified ? req.user.sub : null, verified ? new Date().toISOString() : null]);
+        }
+        await audit(req.user.sub, 'product_profile_value_verified', 'product', req.params.id, {
+          fieldCode: req.params.fieldCode, oldStatus: current.verification_status, newStatus: body.status,
+          note: body.note || null, evidenceId: current.evidence_id || null,
+        });
+        return { field: { code: field.code, label: field.label }, value: row };
+      });
+      res.json(result);
+    } catch (e) {
+      if (e?.status) return fail(res, e.status, e.message);
+      return fail(res, 500, 'PROFILE_VALUE_VERIFICATION_FAILED');
     }
   });
 

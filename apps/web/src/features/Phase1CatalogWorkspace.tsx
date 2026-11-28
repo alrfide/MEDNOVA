@@ -11,6 +11,17 @@ const productTypes: [string, string][] = [
   ['accessory', 'ملحق'], ['measure', 'أداة قياس'], ['service', 'خدمة'],
 ];
 
+const provenanceSourceLabels: Record<string, string> = {
+  manual: 'إدخال يدوي', import: 'استيراد', enrichment: 'إثراء محلي', manufacturer_label: 'ملصق المصنع',
+  ifu: 'نشرة الاستخدام', sds: 'بطاقة سلامة', certificate: 'شهادة', registration: 'تسجيل تنظيمي',
+  manufacturer_site: 'موقع المصنع', catalog: 'كتالوج', other: 'أخرى', legacy: 'بيانات قديمة',
+  suggestion: 'اقتراح', template_default: 'قيمة قالب',
+};
+const verificationStatusLabels: Record<string, string> = {
+  confirmed: 'مؤكدة', reviewed: 'مراجَعة', suggested: 'مقترحة', conflicting: 'متعارضة',
+  not_applicable: 'لا تنطبق', unknown: 'غير محددة',
+};
+
 const blankNewProduct = {
   sku: '', name: '', nameEn: '', shortName: '', productType: 'consumable', itemType: 'stock',
   categoryId: '', brandId: '', countryId: '', manufacturerId: '', barcode: '',
@@ -94,6 +105,9 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
   const [transactions, setTransactions] = useState<any[]>([]);
   const [csvText, setCsvText] = useState('');
   const [preview, setPreview] = useState<any>(null);
+  const [profileAudit, setProfileAudit] = useState<any>(null);
+  const [profileDraft, setProfileDraft] = useState<Record<string, any>>({});
+  const [profileSaving, setProfileSaving] = useState('');
   const [busy, setBusy] = useState(false);
   const [dirKind, setDirKind] = useState('categories');
   const [dirForm, setDirForm] = useState<Record<string, any>>({ code: '', name: '', parentId: '', description: '' });
@@ -144,6 +158,7 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
       });
       setSerial((s: any) => ({ ...s, productId: id }));
       void apiRequest(`/api/db/products/${id}/display`).then((d: any) => setDisplay(d)).catch(() => setDisplay(null));
+      void apiRequest(`/api/db/products/${id}/profile-values`).then((d: any) => { setProfileAudit(d); setProfileDraft({}); }).catch(() => setProfileAudit(null));
     } catch (e: any) { notify('تعذر تحميل تفاصيل الصنف: ' + e.message); }
   };
 
@@ -714,6 +729,81 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
     if (typeof value === 'boolean') return value ? 'نعم' : 'لا';
     return Array.isArray(value) ? value.join('، ') : String(value);
   };
+  const displayProfileValue = (f: any, v: any): string => {
+    if (!v || v.value === null || v.value === undefined || v.value === '' || (Array.isArray(v.value) && !v.value.length)) return 'غير محدد — يحتاج مراجعة';
+    return v.value_label || profileValueLabel(f, v.value);
+  };
+  const startProfileEdit = (field: any, value: any) => {
+    setProfileDraft((prev) => ({ ...prev, [field.code]: {
+      value: value?.value ?? (field.input_type === 'multi_select' ? [] : ''),
+      valueLabel: value?.value_label ?? '',
+      source: value?.source || 'manual',
+      confidence: value?.confidence ?? '',
+      verificationStatus: value?.verification_status || 'reviewed',
+      sourceRef: '',
+      reason: '',
+      force: false,
+    } }));
+  };
+  const updateProfileDraft = (code: string, patch: any) =>
+    setProfileDraft((prev) => ({ ...prev, [code]: { ...(prev[code] || {}), ...patch } }));
+  const cancelProfileEdit = (code: string) =>
+    setProfileDraft((prev) => { const next = { ...prev }; delete next[code]; return next; });
+  const reloadProfileAudit = async () => {
+    if (!selectedId) return;
+    const d: any = await apiRequest(`/api/db/products/${selectedId}/profile-values`);
+    setProfileAudit(d);
+    void apiRequest(`/api/db/products/${selectedId}/display`).then((x: any) => setDisplay(x)).catch(() => {});
+  };
+  const saveProfileValue = async (field: any) => {
+    const draft = profileDraft[field.code];
+    if (!draft || !selectedId) return;
+    setProfileSaving(field.code);
+    try {
+      await apiRequest(`/api/db/products/${selectedId}/profile-values/${encodeURIComponent(field.code)}`, {
+        method: 'PATCH',
+        body: {
+          value: draft.value,
+          valueLabel: draft.valueLabel || null,
+          source: draft.source,
+          confidence: draft.confidence === '' || draft.confidence === null ? null : Number(draft.confidence),
+          verificationStatus: draft.verificationStatus,
+          sourceRef: draft.sourceRef || null,
+          reason: draft.reason || undefined,
+          force: !!draft.force,
+        },
+      });
+      await reloadProfileAudit();
+      cancelProfileEdit(field.code);
+      notify('حُفظت القيمة مع مصدرها وحالة تحققها');
+    } catch (e: any) {
+      if (e?.code === 'CONFIRMED_VALUE_LOCKED') notify('القيمة مؤكدة. فعّل «تجاوز القيمة المؤكدة» وأدخل سبب التغيير.');
+      else if (e?.code === 'CONFIRMED_VALUE_CHANGE_REASON_REQUIRED') notify('أدخل سبب تغيير القيمة المؤكدة.');
+      else notify('تعذر حفظ القيمة: ' + e.message);
+    } finally { setProfileSaving(''); }
+  };
+  const verifyProfileValue = async (fieldCode: string, status: string) => {
+    if (!selectedId) return;
+    setProfileSaving(fieldCode);
+    try {
+      await apiRequest(`/api/db/products/${selectedId}/profile-values/${encodeURIComponent(fieldCode)}/verify`, { method: 'POST', body: { status } });
+      await reloadProfileAudit();
+      notify(status === 'confirmed' ? 'تم تأكيد القيمة' : 'تم تحديث حالة التحقق');
+    } catch (e: any) {
+      notify('تعذر تحديث حالة التحقق: ' + e.message);
+    } finally { setProfileSaving(''); }
+  };
+  const renderProfileEditor = (f: any, draft: any) => {
+    const set = (patch: any) => updateProfileDraft(f.code, patch);
+    if (f.source === 'attribute') {
+      const options = attrValues(f.attribute_code);
+      if (f.input_type === 'multi_select') return <select multiple value={Array.isArray(draft.value) ? draft.value : []} onChange={(e) => set({ value: Array.from(e.target.selectedOptions).map((o: any) => o.value) })}>{options.map((v: any) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>;
+      return <select value={draft.value ?? ''} onChange={(e) => set({ value: e.target.value })}><option value="">غير محدد</option>{options.map((v: any) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>;
+    }
+    if (f.source === 'unit') return <select value={draft.value ?? ''} onChange={(e) => set({ value: e.target.value })}><option value="">غير محدد</option>{dirs.units?.map((u: any) => <option key={u.id} value={u.id}>{u.code} — {u.name}</option>)}</select>;
+    if (f.input_type === 'boolean') return <input type="checkbox" checked={!!draft.value} onChange={(e) => set({ value: e.target.checked })}/>;
+    return <input type={f.input_type === 'number' ? 'number' : f.input_type === 'date' ? 'date' : 'text'} value={draft.value ?? ''} onChange={(e) => set({ value: f.input_type === 'number' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value })}/>;
+  };
   const renderSmartField = (f: any) => {
     const value = profileValues[f.code];
     const common = <span className="phase1-smart-label">{f.label}{f.required && <b title="مطلوب"> *</b>}{f.help_text && <small>{f.help_text}</small>}</span>;
@@ -896,6 +986,39 @@ export default function Phase1CatalogWorkspace({ notify }: { notify: Notify }) {
               {display.sections.map((section: any) => <div key={section.name} className="phase1-display-section"><h5>{section.name}</h5>
                 <div className="phase1-product-card-grid">{section.fields.map((f: any) => <div key={f.code}><span>{f.fieldLabel || f.label}</span><b>{f.label || profileValueLabel(f, f.value) || '—'}</b></div>)}</div>
               </div>)}
+            </div>}
+            {profileAudit && (profileAudit.fields || []).length > 0 && <div className="phase1-display-card">
+              <div className="phase1-display-head"><b>قيم البروفايل والإسناد</b><span>{profileAudit.profile?.name || '—'}</span></div>
+              <div className="phase1-product-card-grid">
+                {(profileAudit.fields || []).map((f: any) => {
+                  const v = (profileAudit.values || []).find((x: any) => x.field_code === f.code);
+                  const draft = profileDraft[f.code];
+                  return <div key={f.code} style={{ gridColumn: '1 / -1' }}>
+                    <span>{f.label}{f.required ? ' *' : ''}{f.display === false ? ' (مخفية)' : ''}</span>
+                    {!draft && <>
+                      <b>{displayProfileValue(f, v)}</b>
+                      <small className="muted">المصدر: {provenanceSourceLabels[v?.source] || v?.source || '—'} · الثقة: {v?.confidence === null || v?.confidence === undefined ? '—' : Math.round(Number(v.confidence) * 100) + '%'} · الحالة: {verificationStatusLabels[v?.verification_status] || v?.verification_status || 'غير محددة'}</small>
+                      <div>
+                        <button className="ghost" onClick={() => startProfileEdit(f, v)}><Pencil size={13}/> تعديل</button>
+                        {v && v.verification_status !== 'confirmed' && <button className="ghost" disabled={profileSaving === f.code} onClick={() => void verifyProfileValue(f.code, 'confirmed')}>تأكيد</button>}
+                      </div>
+                    </>}
+                    {draft && <div className="phase1-smart-grid">
+                      <label>القيمة{renderProfileEditor(f, draft)}</label>
+                      <label>المصدر<select value={draft.source} onChange={(e) => updateProfileDraft(f.code, { source: e.target.value })}>{Object.entries(provenanceSourceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                      <label>الثقة (0–1)<input type="number" min="0" max="1" step="0.05" value={draft.confidence ?? ''} onChange={(e) => updateProfileDraft(f.code, { confidence: e.target.value })}/></label>
+                      <label>حالة التحقق<select value={draft.verificationStatus} onChange={(e) => updateProfileDraft(f.code, { verificationStatus: e.target.value })}>{Object.entries(verificationStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                      <label>المرجع / الصفحة<input value={draft.sourceRef} onChange={(e) => updateProfileDraft(f.code, { sourceRef: e.target.value })} placeholder="مثال: ملصق العلبة ص.2"/></label>
+                      <label>سبب التغيير<input value={draft.reason} onChange={(e) => updateProfileDraft(f.code, { reason: e.target.value })}/></label>
+                      <label className="check"><input type="checkbox" checked={!!draft.force} onChange={(e) => updateProfileDraft(f.code, { force: e.target.checked })}/> تجاوز القيمة المؤكدة (يتطلب سبباً)</label>
+                      <div>
+                        <button className="primary" disabled={profileSaving === f.code} onClick={() => void saveProfileValue(f)}><Save size={13}/> حفظ القيمة</button>
+                        <button className="ghost" onClick={() => cancelProfileEdit(f.code)}>إلغاء</button>
+                      </div>
+                    </div>}
+                  </div>;
+                })}
+              </div>
             </div>}
             <h4>بيانات الصنف الأساسية</h4>
             <div className="inventory-form">
