@@ -17,6 +17,22 @@ npm run dev
 ```
 Web: `http://localhost:5173` API health: `http://localhost:4100/health`
 
+## Database snapshot (handoff)
+`db/mednova-seed.sql` is a full, restorable snapshot of the development database: the complete
+schema (migrations `001`–`031`) plus the medical catalog, profiles, prices, stock, categories,
+term dictionary and users. Auth sessions and reset/preview tokens are excluded on purpose.
+
+```bash
+# Docker Compose: recreate the database and load the snapshot
+npm run db:restore -- --fresh
+docker compose up -d --build
+
+# Native PostgreSQL
+psql -U mednova -d mednova -v ON_ERROR_STOP=1 -f db/mednova-seed.sql
+```
+
+See `db/README.md` for what is included, how to refresh the snapshot, and the checksum caveat.
+
 ## Build
 ```bash
 npm run build
