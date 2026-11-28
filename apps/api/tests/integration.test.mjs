@@ -148,6 +148,28 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.equal(after.data.settings.some((item) => item.key === 'store_slogan'), next);
     });
 
+    await t.test('storefront menu links resolve and facets are unique and usable', async () => {
+      const bootstrap = await call('/api/store/bootstrap?channel=WEB');
+      assert.equal(bootstrap.status, 200);
+      const header = bootstrap.data.menus.find((menu) => menu.location === 'header');
+      assert.ok(header, 'header menu is missing');
+      const home = header.items.find((item) => item.label === 'الرئيسية');
+      const products = header.items.find((item) => item.label === 'كل المنتجات');
+      assert.equal(home?.linkType, 'page', 'published page code must resolve to a page link');
+      assert.equal(home?.linkValue, '/', 'HOME must resolve to the published home slug');
+      assert.equal(products?.linkType, 'url', 'unpublished catalog target must not stay a dead page link');
+      assert.equal(products?.linkValue, '/store', 'catalog link must point at the public catalog');
+      assert.equal((await call('/api/store/pages/HOME')).status, 404, 'page codes must not bypass published slugs');
+
+      const codes = bootstrap.data.facets.map((facet) => String(facet.field_code || '').toUpperCase());
+      assert.equal(new Set(codes).size, codes.length, 'duplicate facets leaked into the public catalog');
+      assert.ok(codes.length > 0 && codes.length <= 5, 'only the surviving configured facets should be published');
+      for (const facet of bootstrap.data.facets) {
+        assert.ok(Array.isArray(facet.config?.options), 'facet options must be normalized into config');
+      }
+      assert.ok(bootstrap.data.facets.some((facet) => facet.config.options.length > 0), 'no usable facet values were published');
+    });
+
     await t.test('block content is localized by the active sales channel', async () => {
       const channelCode = `TESTEN_${suffix}`;
       const channel = await call('/api/admin/channels', {

@@ -58,6 +58,7 @@
 .ps-nav { max-width: 1240px; margin: auto; padding: 0 20px 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ps-nav > button, .ps-menu a, .ps-menu > button { border: 0; background: transparent; color: var(--ps-navy-2); padding: 5px 10px; border-radius: 8px; font-size: 12px; }
 .ps-nav > button:hover, .ps-menu a:hover, .ps-menu > button:hover { background: #eaf5f7; }
+.ps-nav > button.on, .ps-menu a.on, .ps-menu > button.on { background: var(--ps-navy); color: white; font-weight: 600; }
 .ps-menu { display: inline-flex; align-items: center; gap: 2px; }
 .ps-menu > b { font-size: 11px; color: var(--ps-muted); padding-inline-end: 4px; }
 .ps-preview-banner { max-width: 1180px; margin: 14px auto 0; width: calc(100% - 32px); padding: 10px 16px; border-radius: 10px; background: #fff2cf; border: 1px solid #efd28a; color: #7a5914; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }

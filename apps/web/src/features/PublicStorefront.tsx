@@ -120,6 +120,14 @@ function initialCatalog(): CatalogState {
   };
 }
 
+function emptyCatalog(limit = 12): CatalogState {
+  return {q: '', categoryId: '', profileCode: '', collectionId: '', filters: {}, sort: 'name', limit, offset: 0};
+}
+
+function pageKey(value: string): string {
+  return value.replace(/^\/store\/page\//i, '').replace(/^\/+/, '').toLowerCase();
+}
+
 function productParams(source: AnyRecord): URLSearchParams {
   const params = new URLSearchParams();
   const put = (key: string, value: any) => {
@@ -698,34 +706,71 @@ export default function PublicStorefront() {
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
   const subtotal = cart.reduce((sum, line) => sum + line.quantity * Number(line.price || 0), 0);
 
-  const navigateToPage = (slug: string) => {
-    const next = `/store/page/${encodeURIComponent(slug)}`;
-    window.history.pushState({}, '', next);
-    setRoute(parseRoute());
-    setDetailId('');
-    window.scrollTo({top: 0, behavior: 'smooth'});
+  const scrollToCatalog = () => {
+    window.setTimeout(() => document.getElementById('ps-catalog')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 0);
   };
   const goHome = () => {
     window.history.pushState({}, '', '/store');
     setRoute(parseRoute());
+    setQuery((current) => emptyCatalog(current.limit));
+    setSearchDraft('');
     setQuerySlug('');
+    setDetailId('');
+    setNotice('');
     window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const navigateToPage = (slug: string) => {
+    const normalized = slug.replace(/^\/store\/page\//i, '').replace(/^\/+/, '');
+    if (!normalized) return goHome();
+    window.history.pushState({}, '', `/store/page/${encodeURIComponent(normalized)}`);
+    setRoute(parseRoute());
+    setDetailId('');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const allPages = useMemo(() => {
+    const pages = [...(bootstrap?.pages || []), ...(pageData?.page ? [pageData.page] : [])];
+    const seen = new Set<string>();
+    return pages.filter((page: AnyRecord) => {
+      const code = String(page.code || '').toLowerCase();
+      if (!code || seen.has(code)) return false;
+      seen.add(code);
+      return true;
+    });
+  }, [bootstrap, pageData]);
+  const resolvePage = (value: string) => {
+    const key = pageKey(value);
+    return allPages.find((page: AnyRecord) => pageKey(String(page.code || '')) === key
+      || pageKey(String(page.slug || '')) === key);
   };
   const handleMenu = (item: AnyRecord) => {
     const value = String(item.linkValue || '');
     const type = String(item.linkType || 'url');
-    if (type === 'page' || (type === 'url' && value.startsWith('/store/page/'))) return navigateToPage(value.replace('/store/page/', ''));
-    if (type === 'category') { setQuery((current) => ({...current, categoryId: value, offset: 0})); return; }
-    if (type === 'collection') { setQuery((current) => ({...current, collectionId: value, offset: 0})); return; }
-    if (type === 'profile') { setQuery((current) => ({...current, profileCode: value, offset: 0})); return; }
+    if (type === 'page' || (type === 'url' && /^\/store\/page\//i.test(value))) {
+      const page = resolvePage(value);
+      if (!page || !pageKey(String(page.slug || ''))) return goHome();
+      return navigateToPage(String(page.slug));
+    }
+    if (type === 'catalog' || (type === 'url' && value === '/store')) return goHome();
+    if (type === 'category') { setQuery((current) => ({...current, categoryId: value, offset: 0})); scrollToCatalog(); return; }
+    if (type === 'collection') { setQuery((current) => ({...current, collectionId: value, offset: 0})); scrollToCatalog(); return; }
+    if (type === 'profile') { setQuery((current) => ({...current, profileCode: value, offset: 0})); scrollToCatalog(); return; }
     if (type === 'product') { setDetailId(value); return; }
-    if (/^https?:\/\//i.test(value) || value.startsWith('/')) { window.location.assign(value); return; }
-    if (value) setQuery((current) => ({...current, q: value, offset: 0}));
+    const href = safeDocumentHref(value);
+    if (href) { window.location.assign(href); return; }
+    if (value) setQuery((current) => ({...current, q: value.slice(0, 120), offset: 0}));
   };
   const menuHref = (item: AnyRecord) => {
     const value = String(item.linkValue || '');
-    if (/^https?:\/\//i.test(value) || value.startsWith('/store')) return value;
-    return '#';
+    const type = String(item.linkType || 'url');
+    if (type === 'page') {
+      const page = resolvePage(value);
+      const slug = pageKey(String(page?.slug || '')) ? String(page.slug) : '';
+      return slug ? (slug === '/' ? '/store' : `/store/page/${encodeURIComponent(slug)}`) : '/store';
+    }
+    if (type === 'catalog' || (type === 'url' && value === '/store')) return '#';
+    if (type !== 'url') return '#';
+    const href = safeDocumentHref(value);
+    return href.startsWith('/store') || /^https?:\/\//i.test(href) ? href : '#';
   };
 
   const allMenus = useMemo(() => {
@@ -740,17 +785,29 @@ export default function PublicStorefront() {
   }, [pageData, bootstrap]);
   const menuFor = (location: string) => allMenus.filter((menu: AnyRecord) => String(menu.location || 'header') === location);
 
-  const menuNode = (menu: AnyRecord) => {
-    const children = (menu.items || []).filter((item: AnyRecord) => !item.parentId);
+  const menuNode = (menu: AnyRecord, location: string) => {
+    const children = (menu.items || []).filter((item: AnyRecord) => {
+      if (item.parentId) return false;
+      // The header already has an explicit Home button; never render a second.
+      if (location === 'header' && String(item.linkType || 'url') === 'page') {
+        const page = resolvePage(String(item.linkValue || ''));
+        if (!page || !pageKey(String(page.slug || ''))) return false;
+      }
+      return true;
+    });
     if (!children.length) return null;
     return <div className="ps-menu" key={String(menu.code || menu.name)}>
       <b>{locale === 'en' ? textOf(menu.name, 'en') : textOf(menu.name, 'ar')}</b>
       {children.map((item: AnyRecord, index: number) => {
         const label = locale === 'en' && textOf(item.labelEn, 'en') ? textOf(item.labelEn, 'en') : textOf(item.label, locale);
         const href = menuHref(item);
+        const current = route.kind === 'page' && String(item.linkType || 'url') === 'page'
+          && pageKey(String(resolvePage(String(item.linkValue || ''))?.slug || '')) === pageKey(String(route.slug || ''));
         return href === '#' || String(item.linkType || 'url') !== 'url'
-          ? <button key={item.id || index} type="button" onClick={() => handleMenu(item)}>{label}</button>
-          : <a key={item.id || index} href={href} target={item.target || undefined} rel={item.target === '_blank' ? 'noopener noreferrer' : undefined}>{label}</a>;
+          ? <button key={item.id || index} type="button" className={current ? 'on' : undefined}
+              aria-current={current ? 'page' : undefined} onClick={() => handleMenu(item)}>{label}</button>
+          : <a key={item.id || index} href={href} aria-current={current ? 'page' : undefined}
+              target={item.target || undefined} rel={item.target === '_blank' ? 'noopener noreferrer' : undefined}>{label}</a>;
       })}
     </div>;
   };
@@ -759,7 +816,7 @@ export default function PublicStorefront() {
     const raw = configValue(config, locale, ['cta', 'button', 'link']) ?? config;
     const cta = asObject(raw);
     const label = typeof raw === 'string' ? raw : textOf(cta.label ?? cta.text ?? cta.title, locale);
-    const url = typeof raw === 'string' ? '' : String(cta.url ?? cta.href ?? '');
+    const url = safeDocumentHref(typeof raw === 'string' ? '' : String(cta.url ?? cta.href ?? ''));
     if (!label || !url) return null;
     const external = /^https?:\/\//i.test(url);
     return <a className="ps-cta" href={url} target={cta.target === '_blank' ? '_blank' : undefined}
@@ -954,7 +1011,21 @@ export default function PublicStorefront() {
     return groups;
   }, [detail, locale]);
 
-  const filteredFacets = (bootstrap?.facets || []).slice().sort((a: AnyRecord, b: AnyRecord) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
+  // One control per field code, and only facets that actually have values.
+  // Duplicate per-profile seeds and empty configurations must not flood the
+  // catalog with unusable selects.
+  const filteredFacets = useMemo(() => {
+    const seen = new Set<string>();
+    return (Array.isArray(bootstrap?.facets) ? bootstrap.facets : [])
+      .map((facet: AnyRecord) => asObject(facet))
+      .filter((facet: AnyRecord) => {
+        const code = String(facet.field_code || facet.fieldCode || '').toUpperCase();
+        if (!code || seen.has(code) || !optionList(facet, locale).length) return false;
+        seen.add(code);
+        return true;
+      })
+      .sort((a: AnyRecord, b: AnyRecord) => Number(a.sort_order || a.sortOrder || 0) - Number(b.sort_order || b.sortOrder || 0));
+  }, [bootstrap, locale]);
 
   const compareRows: {label: string; values: string[]}[] = [
     {label: locale === 'en' ? 'Price' : 'السعر', values: compareDetails.map((item) => money(item.price, currency, locale))},
@@ -1089,8 +1160,11 @@ export default function PublicStorefront() {
         </div>
       </div>
       <nav className="ps-nav" aria-label={locale === 'en' ? 'Main navigation' : 'التنقل الرئيسي'}>
-        <button type="button" onClick={goHome}>{locale === 'en' ? 'Home' : 'الرئيسية'}</button>
-        {menuFor('header').map(menuNode)}
+        <button type="button" className={route.kind === 'root' ? 'on' : undefined}
+          aria-current={route.kind === 'root' ? 'page' : undefined} onClick={goHome}>
+          {locale === 'en' ? 'Home' : 'الرئيسية'}
+        </button>
+        {menuFor('header').map((menu) => menuNode(menu, 'header'))}
       </nav>
     </header>
 
@@ -1184,7 +1258,7 @@ export default function PublicStorefront() {
           </button>}
         </aside>
 
-        <section className="ps-catalog" aria-label={locale === 'en' ? 'Products' : 'المنتجات'}>
+        <section className="ps-catalog" id="ps-catalog" aria-label={locale === 'en' ? 'Products' : 'المنتجات'}>
           <div className="ps-catalog-head">
             <div><h2>{locale === 'en' ? 'Products' : 'المنتجات'}</h2>
               <p role="status">{catalogLoading ? (locale === 'en' ? 'Loading…' : 'جارٍ التحميل…') : `${catalog.total} ${locale === 'en' ? 'products' : 'منتج'}`}</p></div>
@@ -1228,7 +1302,7 @@ export default function PublicStorefront() {
     <footer className="ps-footer">
       <div><b>{storeName || 'MEDNOVA'}</b>{slogan && <p>{slogan}</p>}</div>
       <div>{address && <span><MapPin size={13}/>{address}</span>}{phone && <a href={`tel:${phone}`}><Phone size={13}/>{phone}</a>}</div>
-      <nav>{menuFor('footer').map(menuNode)}</nav>
+      <nav>{menuFor('footer').map((menu) => menuNode(menu, 'footer'))}</nav>
       <small>© {new Date().getFullYear()} MEDNOVA</small>
     </footer>
 

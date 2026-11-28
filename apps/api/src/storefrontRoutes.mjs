@@ -96,7 +96,25 @@ export function registerStorefrontRoutes({ app, query }) {
     }));
   };
 
-  const menusFor = async (channelId) => {
+  // A menu page link may store either a page code or a slug. Resolve it to the
+  // published slug before it reaches the client; an unpublished target becomes
+  // an explicit catalog action instead of a dead 404 link.
+  const resolveMenuLink = (item, pages) => {
+    const type = String(item.linkType ?? item.link_type ?? 'url').trim();
+    const raw = String(item.linkValue ?? item.link_value ?? '').trim();
+    const internal = type === 'page' || type === 'catalog'
+      || (type === 'url' && (raw === '/store' || raw.startsWith('/store/page/')));
+    if (!internal) return { linkType: type, linkValue: raw };
+    const key = raw.replace(/^\/store\/page\//i, '').replace(/^\/+/, '').toLowerCase();
+    const page = pages.find((entry) => String(entry.code || '').toLowerCase() === key
+      || String(entry.slug || '').replace(/^\/+/, '').toLowerCase() === key);
+    return page
+      ? { linkType: 'page', linkValue: String(page.slug || '') }
+      : { linkType: 'url', linkValue: '/store' };
+  };
+
+  const menusFor = async (channelId, pages) => {
+    const resolvedPages = Array.isArray(pages) ? pages : await publishedPages(channelId);
     const rows = (await query(`SELECT m.code,m.name,m.location,m.sort_order,
       COALESCE(jsonb_agg(jsonb_build_object(
         'id',i.id,'label',i.label,'labelEn',i.label_en,'linkType',i.link_type,
@@ -105,7 +123,61 @@ export function registerStorefrontRoutes({ app, query }) {
       FROM navigation_menus m LEFT JOIN navigation_items i ON i.menu_id=m.id AND i.visible=true
       WHERE m.active=true AND ($1::uuid IS NULL OR m.channel_id IS NULL OR m.channel_id=$1)
       GROUP BY m.id,m.code,m.name,m.location,m.sort_order ORDER BY m.location,m.sort_order`, [channelId])).rows;
-    return rows.map((row) => ({ ...row, items: parseJ(row.items) }));
+    return rows.map((row) => ({
+      ...row,
+      items: parseJ(row.items).map((item) => ({ ...item, ...resolveMenuLink(item, resolvedPages) })),
+    }));
+  };
+
+  // Facet options come from published, sellable, compliant product values, not
+  // from the client. Rows are deduplicated by field code so per-profile seeds
+  // cannot produce dozens of identical empty controls.
+  const facetsFor = async (channelId) => {
+    const rows = (await query(`WITH public_products AS (
+        SELECT p.id FROM products p WHERE p.active=true AND p.status='active' AND p.can_sell=true
+          AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)
+      )
+      SELECT f.field_code,f.label,f.input_type,f.multiple,f.sort_order,f.config,
+        COALESCE((
+          SELECT jsonb_agg(jsonb_build_object('value',v.label,'label',v.label) ORDER BY v.label)
+          FROM (
+            SELECT DISTINCT COALESCE(NULLIF(btrim(pv.value_label),''), btrim(pv.value#>>'{}')) AS label
+            FROM product_profile_values pv JOIN public_products pp ON pp.id=pv.product_id
+            WHERE upper(pv.field_code)=upper(f.field_code)
+              AND COALESCE(NULLIF(btrim(pv.value_label),''), btrim(pv.value#>>'{}')) <> ''
+            LIMIT 50
+          ) v
+        ),'[]'::jsonb) AS options
+      FROM search_facets f
+      WHERE f.visible=true AND ($1::uuid IS NULL OR f.channel_id IS NULL OR f.channel_id=$1)
+      ORDER BY f.sort_order,f.field_code`, [channelId || null])).rows;
+    const seen = new Set();
+    const facets = [];
+    for (const row of rows) {
+      const code = String(row.field_code || '').toUpperCase();
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      const config = parseJ(row.config);
+      const configured = Array.isArray(config.options) ? config.options
+        : Array.isArray(config.values) ? config.values : [];
+      const options = [];
+      const values = new Set();
+      for (const raw of [...configured, ...parseJ(row.options)]) {
+        const option = raw && typeof raw === 'object' ? raw : {value: raw, label: raw};
+        const value = String(option.value ?? option.code ?? '').trim();
+        if (!value || values.has(value)) continue;
+        values.add(value);
+        options.push({ value, label: String(option.label ?? value).slice(0, 80) });
+        if (options.length >= 50) break;
+      }
+      facets.push({
+        ...row, field_code: code, fieldCode: code, input_type: row.input_type || 'select',
+        inputType: row.input_type || 'select', sort_order: Number(row.sort_order || 0),
+        sortOrder: Number(row.sort_order || 0), multiple: Boolean(row.multiple),
+        config: { ...config, options }, options,
+      });
+    }
+    return facets;
   };
 
   const publishedPages = async (channelId) => {
@@ -183,18 +255,18 @@ export function registerStorefrontRoutes({ app, query }) {
   // ---------------------------------------------------------------------------
   app.get('/api/store/bootstrap', guarded(async (req, res) => {
     const channel = await channelFor(req);
-    const [settings, pages, menus, collections, facets, channels] = await Promise.all([
-      publicSettings(), publishedPages(channel?.id || null), menusFor(channel?.id || null),
+    const pages = await publishedPages(channel?.id || null);
+    const [settings, menus, collections, facets, channels] = await Promise.all([
+      publicSettings(), menusFor(channel?.id || null, pages),
       query(`SELECT id,code,name,name_en,kind,sort_order,seo,rules FROM product_collections
         WHERE active=true AND ($1::uuid IS NULL OR channel_id IS NULL OR channel_id=$1) ORDER BY sort_order`, [channel?.id || null]),
-      query(`SELECT field_code,label,input_type,multiple,sort_order,config FROM search_facets
-        WHERE visible=true AND ($1::uuid IS NULL OR channel_id IS NULL OR channel_id=$1) ORDER BY sort_order`, [channel?.id || null]),
+      facetsFor(channel?.id || null),
       query('SELECT code,name,name_en FROM store_channels WHERE active=true ORDER BY code'),
     ]);
     res.json({
       channel: publicChannel(channel), channels: channels.rows, settings,
       pages, menus, collections: collections.rows.map((row) => ({ ...row, seo: parseJ(row.seo), rules: parseJ(row.rules) })),
-      facets: facets.rows.map((row) => ({ ...row, config: parseJ(row.config) })),
+      facets,
     });
   }));
 
