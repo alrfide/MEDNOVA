@@ -452,10 +452,17 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.equal(job.status, 201, JSON.stringify(job.data));
       cleanup(() => db.query('DELETE FROM admin_jobs WHERE id=$1', [job.data.item.id]));
 
-      const run = await call('/api/admin/jobs/run', { method: 'POST', session: admin, body: {} });
-      assert.equal(run.status, 200, JSON.stringify(run.data));
-      assert.ok(run.data.processed >= 1, 'worker did not claim the queued job');
-      assert.equal(received.length, 1, 'webhook was not delivered');
+      // The API also runs a background poller. It may claim/deliver the job
+      // first, or briefly hold the worker mutex so this call is skipped. Poll
+      // the observable delivery instead of assuming one manual run wins the race.
+      const deadline = Date.now() + 8000;
+      let run;
+      while (Date.now() < deadline && received.length === 0) {
+        run = await call('/api/admin/jobs/run', { method: 'POST', session: admin, body: {} });
+        assert.equal(run.status, 200, JSON.stringify(run.data));
+        if (received.length === 0) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.equal(received.length, 1, `webhook was not delivered: ${JSON.stringify(run?.data)}`);
       const expected = createHmac('sha256', secret).update(received[0].body).digest('hex');
       assert.equal(received[0].headers['x-mednova-signature'], `sha256=${expected}`);
     });
