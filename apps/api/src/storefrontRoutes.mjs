@@ -202,21 +202,29 @@ export function registerStorefrontRoutes({ app, query }) {
     const rows = (await query(`
       SELECT 'category' AS key, c.name AS value, count(*)::int AS count FROM products p
         LEFT JOIN categories c ON c.id=p.category_id
-        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND c.name IS NOT NULL GROUP BY c.name
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AND c.name IS NOT NULL GROUP BY c.name
       UNION ALL SELECT 'productType', p.product_type, count(*)::int FROM products p
-        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.product_type IS NOT NULL GROUP BY p.product_type
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AND p.product_type IS NOT NULL GROUP BY p.product_type
       UNION ALL SELECT 'brand', p.brand, count(*)::int FROM products p
-        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.brand IS NOT NULL GROUP BY p.brand
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AND p.brand IS NOT NULL GROUP BY p.brand
       UNION ALL SELECT 'manufacturer', p.manufacturer, count(*)::int FROM products p
-        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.manufacturer IS NOT NULL GROUP BY p.manufacturer
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AND p.manufacturer IS NOT NULL GROUP BY p.manufacturer
       UNION ALL SELECT 'country', p.origin_country, count(*)::int FROM products p
-        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.origin_country IS NOT NULL GROUP BY p.origin_country
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AND p.origin_country IS NOT NULL GROUP BY p.origin_country
       UNION ALL SELECT 'color', p.color, count(*)::int FROM products p
-        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.color IS NOT NULL GROUP BY p.color
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AND p.color IS NOT NULL GROUP BY p.color
       UNION ALL SELECT 'size', p.size_label, count(*)::int FROM products p
-        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.size_label IS NOT NULL GROUP BY p.size_label
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AND p.size_label IS NOT NULL GROUP BY p.size_label
       UNION ALL SELECT 'material', p.material, count(*)::int FROM products p
-        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.material IS NOT NULL GROUP BY p.material
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AND p.material IS NOT NULL GROUP BY p.material
       ORDER BY 1,3 DESC,2`)).rows;
     const out = {};
     for (const row of rows) {
@@ -238,11 +246,35 @@ export function registerStorefrontRoutes({ app, query }) {
 
     const q = String(req.query.q || '').trim();
     if (q) {
+      // Full-text discovery stays parameterized and inside the same compliance
+      // gate as the catalog: a term may match names, identifiers, brand,
+      // manufacturer, category or an explicit product attribute, but it can
+      // never surface a non-sellable or non-compliant product.
       const like = `%${q}%`;
-      where.push(`(p.name ILIKE ${add(like)} OR p.sku ILIKE ${add(like)} OR p.name_en ILIKE ${add(like)})`);
+      const term = add(like);
+      where.push(`(p.name ILIKE ${term} OR COALESCE(p.name_en,'') ILIKE ${term} OR p.sku ILIKE ${term}
+        OR COALESCE(p.brand,'') ILIKE ${term} OR COALESCE(p.manufacturer,'') ILIKE ${term}
+        OR EXISTS (SELECT 1 FROM categories c WHERE c.id=p.category_id
+          AND (c.name ILIKE ${term} OR COALESCE(c.code,'') ILIKE ${term}
+            OR array_to_string(c.synonyms,' ') ILIKE ${term}))
+        OR EXISTS (SELECT 1 FROM product_profile_values pv WHERE pv.product_id=p.id
+          AND (pv.value_label ILIKE ${term} OR pv.value#>>'{}' ILIKE ${term})))`);
     }
     const categoryId = String(req.query.categoryId || '');
     if (uuid.safeParse(categoryId).success) where.push(`p.category_id=${add(categoryId)}`);
+    // A subcategory filter includes the chosen node and every descendant so
+    // the section page and the faceted sidebar agree on what "inside" means.
+    const subcategoryId = String(req.query.subcategoryId || '');
+    if (uuid.safeParse(subcategoryId).success) {
+      const sub = add(subcategoryId);
+      where.push(`p.category_id IN (
+        WITH RECURSIVE descendants(id) AS (
+          SELECT ${sub}::uuid
+          UNION
+          SELECT c.id FROM categories c JOIN descendants d ON c.parent_id=d.id
+        )
+        SELECT id FROM descendants)`);
+    }
     const profileCode = String(req.query.profileCode || '').trim();
     if (profileCode) where.push(`pr.code=${add(profileCode)}`);
 
@@ -423,7 +455,10 @@ export function registerStorefrontRoutes({ app, query }) {
   // ---------------------------------------------------------------------------
   // Public catalog and detail — sellable products only, safe availability
   // ---------------------------------------------------------------------------
-  app.get('/api/store/products', guarded(async (req, res) => {
+  // One read path powers both the canonical catalog URL and the discovery
+  // search URL. It is unauthenticated, bounded, and always inherits the
+  // published/sellable/compliant gate from productFilters().
+  const catalogResponse = async (req, res, fallbackSort) => {
     const { where, params, add } = await productFilters(req);
     const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 100);
     const offset = Math.max(Number(req.query.offset) || 0, 0);
@@ -433,15 +468,30 @@ export function registerStorefrontRoutes({ app, query }) {
     // expression, and `base` was never joined in this query.
     const sortMap = {
       name: 'p.name', newest: 'p.created_at DESC',
-      price_asc: 'price ASC', price_desc: 'price DESC',
+      price_asc: 'price ASC', price_desc: 'price DESC', relevance: 'p.name',
     };
-    const order = sortMap[String(req.query.sort || 'name')] || 'p.name';
+    const sort = String(req.query.sort || fallbackSort);
     const count = (await query(`SELECT count(*)::int AS c FROM products p
       LEFT JOIN product_profiles pr ON pr.id=p.profile_id WHERE ${where.join(' AND ')}`, [...params])).rows[0].c;
-    const rawItems = (await query(`${productSelect} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${add(limit)} OFFSET ${add(offset)}`, params)).rows;
+    const limitParam = add(limit);
+    const offsetParam = add(offset);
+    let order = sortMap[sort] || sortMap[fallbackSort] || 'p.name';
+    if (sort === 'relevance' && String(req.query.q || '').trim()) {
+      // Exact SKU/name hits first; the same bound term used by the WHERE
+      // clause, appended after paging parameters so the count query stays
+      // unaffected.
+      const like = add(`%${String(req.query.q).trim()}%`);
+      order = `CASE WHEN p.sku ILIKE ${like} THEN 0 WHEN p.name ILIKE ${like} THEN 1 ELSE 2 END,p.name`;
+    }
+    // p.id makes every sort stable even when names or prices tie.
+    const rawItems = (await query(`${productSelect} WHERE ${where.join(' AND ')}
+      ORDER BY ${order},p.id LIMIT ${limitParam} OFFSET ${offsetParam}`, params)).rows;
     const items = await applyChannelPrices(channel, rawItems);
     res.json({ items, total: Number(count), limit, offset, channel: publicChannel(channel) });
-  }));
+  };
+
+  app.get('/api/store/search', guarded(async (req, res) => catalogResponse(req, res, 'relevance')));
+  app.get('/api/store/products', guarded(async (req, res) => catalogResponse(req, res, 'name')));
 
   app.get('/api/store/products/:id', guarded(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_ID');

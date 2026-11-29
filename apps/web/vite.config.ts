@@ -14,10 +14,9 @@ export default defineConfig({
           const normalized=String(id).replace(/\\/g,'/');
           if(!normalized.includes('node_modules')){
             if(!normalized.includes('/src/features/'))return;
-            const file=normalized.split('/').pop()||'';
-            if(/Store(Checkout|Order|Account)|PublicStorefront|publicStorefront/.test(file))return 'storefront';
-            if(/CatalogWorkspace|catalog\.css/.test(file))return 'catalog';
-            if(/AdminControlCenter|controlCenter\.css/.test(file))return 'admin';
+            // Feature components share helpers in both directions. Keeping the
+            // whole feature folder in one chunk avoids a circular chunk graph
+            // while still splitting application code from vendor code.
             return 'features';
           }
           if(/node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id))return 'react-vendor';

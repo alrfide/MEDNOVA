@@ -196,7 +196,12 @@ export function registerCommerceRoutes({ app, query, withTransaction, auth, allo
           AND (valid_from IS NULL OR valid_from<=CURRENT_DATE) AND (valid_to IS NULL OR valid_to>=CURRENT_DATE)
         ORDER BY valid_from DESC NULLS LAST LIMIT 1) base ON true
       WHERE p.active=true AND p.status='active' AND p.can_sell=true
-        AND (p.name ILIKE $1 OR COALESCE(p.name_en,'') ILIKE $1 OR p.sku ILIKE $1 OR COALESCE(p.brand,'') ILIKE $1)
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)
+        AND (p.name ILIKE $1 OR COALESCE(p.name_en,'') ILIKE $1 OR p.sku ILIKE $1
+          OR COALESCE(p.brand,'') ILIKE $1 OR COALESCE(p.manufacturer,'') ILIKE $1
+          OR EXISTS (SELECT 1 FROM categories c WHERE c.id=p.category_id
+            AND (c.name ILIKE $1 OR COALESCE(c.code,'') ILIKE $1
+              OR array_to_string(c.synonyms,' ') ILIKE $1)))
       ORDER BY (p.sku ILIKE $1) DESC,p.name LIMIT $2`, [pattern, limit])).rows;
     res.json({ items: rows.map((row) => ({ ...row, available: num(row.available), price: num(row.price) })) });
   }));

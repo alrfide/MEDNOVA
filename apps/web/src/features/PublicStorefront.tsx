@@ -26,7 +26,7 @@ type Route = {
   orderNo?: string;
 };
 type CatalogState = {
-  q: string; categoryId: string; profileCode: string; collectionId: string;
+  q: string; categoryId: string; subcategoryId: string; profileCode: string; collectionId: string;
   filters: Record<string, string[]>; sort: string; limit: number; offset: number;
 };
 type CatalogResponse = {items: AnyRecord[]; total: number; limit: number; offset: number};
@@ -36,8 +36,10 @@ const TYPE_LABELS: Record<string, string> = {
   medicine: 'دواء', consumable: 'مستهلك طبي', device: 'جهاز طبي',
   asset: 'أصل ثابت', accessory: 'ملحق', measure: 'أداة قياس', service: 'خدمة',
 };
-const SORTS: [string, string][] = [
-  ['name', 'الاسم'], ['newest', 'الأحدث'], ['price_asc', 'السعر: الأقل أولاً'], ['price_desc', 'السعر: الأعلى أولاً'],
+const SORTS: [string, string, string][] = [
+  ['name', 'الاسم', 'Name'], ['relevance', 'الأنسب', 'Relevance'], ['newest', 'الأحدث', 'Newest'],
+  ['price_asc', 'السعر: الأقل أولاً', 'Price: low to high'],
+  ['price_desc', 'السعر: الأعلى أولاً', 'Price: high to low'],
 ];
 
 function asObject(value: any): AnyRecord {
@@ -133,6 +135,7 @@ function initialCatalog(): CatalogState {
   const params = new URLSearchParams(window.location.search);
   return {
     q: params.get('q') || '', categoryId: params.get('categoryId') || '',
+    subcategoryId: params.get('subcategoryId') || '',
     profileCode: params.get('profileCode') || '', collectionId: params.get('collectionId') || '',
     filters: parseFilters(params.get('filters') || ''), sort: params.get('sort') || 'name',
     limit: Math.min(Math.max(Number(params.get('limit')) || 12, 1), 100),
@@ -141,7 +144,7 @@ function initialCatalog(): CatalogState {
 }
 
 function emptyCatalog(limit = 12): CatalogState {
-  return {q: '', categoryId: '', profileCode: '', collectionId: '', filters: {}, sort: 'name', limit, offset: 0};
+  return {q: '', categoryId: '', subcategoryId: '', profileCode: '', collectionId: '', filters: {}, sort: 'name', limit, offset: 0};
 }
 
 function pageKey(value: string): string {
@@ -156,6 +159,7 @@ function productParams(source: AnyRecord): URLSearchParams {
   };
   put('q', source.q ?? source.search ?? source.query);
   put('categoryId', source.categoryId ?? source.category_id);
+  put('subcategoryId', source.subcategoryId ?? source.subcategory_id);
   put('profileCode', source.profileCode ?? source.profile_code);
   put('collectionId', source.collectionId ?? source.collection_id);
   put('sort', source.sort || 'name');
@@ -610,7 +614,7 @@ export default function PublicStorefront() {
     const params = productParams({...query, filters: serializeFilters(query.filters), channel: channelCode});
     let alive = true;
     setCatalogLoading(true);
-    apiRequest(`/api/store/products?${params.toString()}`)
+    apiRequest(`/api/store/search?${params.toString()}`)
       .then((data: any) => {
         if (!alive) return;
         setCatalog({items: data.items || [], total: Number(data.total || 0), limit: Number(data.limit || 12), offset: Number(data.offset || 0)});
@@ -618,13 +622,14 @@ export default function PublicStorefront() {
       .catch(() => { if (alive) { setCatalog({items: [], total: 0, limit: query.limit, offset: query.offset}); setNotice(localeRef.current === 'en' ? 'Catalog is temporarily unavailable.' : 'الكتالوج غير متاح حالياً.'); } })
       .finally(() => { if (alive) setCatalogLoading(false); });
     return () => { alive = false; };
-  }, [query.q, query.categoryId, query.profileCode, query.collectionId, query.sort, query.limit, query.offset, serializeFilters(query.filters), channelCode, bootstrapLocale]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [query.q, query.categoryId, query.subcategoryId, query.profileCode, query.collectionId, query.sort, query.limit, query.offset, serializeFilters(query.filters), channelCode, bootstrapLocale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!['root', 'page'].includes(route.kind)) return;
     const params = new URLSearchParams();
     if (query.q) params.set('q', query.q);
     if (query.categoryId && route.kind !== 'section') params.set('categoryId', query.categoryId);
+    if (query.subcategoryId) params.set('subcategoryId', query.subcategoryId);
     if (query.profileCode) params.set('profileCode', query.profileCode);
     if (query.collectionId) params.set('collectionId', query.collectionId);
     const filters = serializeFilters(query.filters);
@@ -921,9 +926,10 @@ export default function PublicStorefront() {
     if (key === 'q') { setQuery((c) => ({...c, q: '', offset: 0})); setSearchDraft(''); return; }
     if (key === 'categoryId') {
       if (isSection) { goHome(); return; }
-      setQuery((c) => ({...c, categoryId: '', offset: 0}));
+      setQuery((c) => ({...c, categoryId: '', subcategoryId: '', offset: 0}));
       return;
     }
+    if (key === 'subcategoryId') { setQuery((c) => ({...c, subcategoryId: '', offset: 0})); return; }
     const sep = key.indexOf('::');
     if (sep > 0) setServerFilter(key.slice(0, sep), key.slice(sep + 2), false);
   };
@@ -1120,6 +1126,12 @@ export default function PublicStorefront() {
     ...(query.categoryId ? [{ key: 'categoryId', label: (() => {
       const cat = storeCategories.find((item: AnyRecord) => String(item.id) === String(query.categoryId));
       return cat ? sectionName(cat, locale) : (chips.find((c) => c.key === 'categoryId' && c.value === query.categoryId)?.label || query.categoryId);
+    })() }] : []),
+    ...(query.subcategoryId ? [{ key: 'subcategoryId', label: (() => {
+      const parent = storeCategories.find((item: AnyRecord) => Array.isArray(item.subcategories)
+        && item.subcategories.some((child: AnyRecord) => String(child.id) === String(query.subcategoryId)));
+      const child = parent?.subcategories?.find((item: AnyRecord) => String(item.id) === String(query.subcategoryId));
+      return child ? sectionName(child, locale) : query.subcategoryId;
     })() }] : []),
     ...Object.entries(query.filters || {}).flatMap(([code, values]) => (values || []).map((value) => ({
       key: `${code}::${value}`,
@@ -1709,7 +1721,7 @@ export default function PublicStorefront() {
       <div className="ps-catalog-layout">
         <aside className={'ps-filters' + (filtersOpen ? ' open' : '')} aria-label={locale === 'en' ? 'Product filters' : 'تصفية المنتجات'}>
           <div className="ps-filters-head"><h2><SlidersHorizontal size={16}/>{locale === 'en' ? 'Filters' : 'التصفية'}</h2>
-            <button type="button" className="ps-clear" style={{ width: 'auto', margin: 0 }} onClick={() => { setQuery((c) => ({...c, q: '', categoryId: isSection ? c.categoryId : '', profileCode: '', collectionId: '', filters: {}, offset: 0})); setSearchDraft(''); clearExtraFilters(); }}>
+            <button type="button" className="ps-clear" style={{ width: 'auto', margin: 0 }} onClick={() => { setQuery((c) => ({...c, q: '', categoryId: isSection ? c.categoryId : '', subcategoryId: '', profileCode: '', collectionId: '', filters: {}, offset: 0})); setSearchDraft(''); clearExtraFilters(); }}>
               {locale === 'en' ? 'Reset' : 'إعادة تعيين'}
             </button>
           </div>
@@ -1743,12 +1755,19 @@ export default function PublicStorefront() {
               const next = storeCategories.find((cat: AnyRecord) => String(cat.id) === event.target.value);
               if (next) { openSection(next); return; }
               if (isSection) { goHome(); return; }
-              setQuery((current) => ({...current, categoryId: '', offset: 0}));
+              setQuery((current) => ({...current, categoryId: '', subcategoryId: '', offset: 0}));
             }}>
               <option value="">{locale === 'en' ? 'All sections' : 'كل الأقسام'}</option>
               {storeCategories.map((cat: AnyRecord) => <option key={String(cat.id)} value={String(cat.id)}>
                 {sectionName(cat, locale)} ({cat.productCount})
               </option>)}
+            </select>
+          </label>
+          <label className="ps-field"><span>{locale === 'en' ? 'Subsection' : 'القسم الفرعي'}</span>
+            <select value={query.subcategoryId} onChange={(event) => setQuery((current) => ({...current, subcategoryId: event.target.value, offset: 0}))}>
+              <option value="">{locale === 'en' ? 'All subsections' : 'كل الأقسام الفرعية'}</option>
+              {(storeCategories.find((cat: AnyRecord) => String(cat.id) === String(query.categoryId))?.subcategories || []).map((child: AnyRecord) =>
+                <option key={String(child.id)} value={String(child.id)}>{sectionName(child, locale)}</option>)}
             </select>
           </label>
           <label className="ps-field"><span>{locale === 'en' ? 'Product profile' : 'ملف المنتج'}</span>
@@ -1818,7 +1837,7 @@ export default function PublicStorefront() {
               <button type="button" className="ps-filters-toggle ps-cart-btn" onClick={() => setFiltersOpen((v) => !v)} aria-expanded={filtersOpen}><SlidersHorizontal size={16}/>{locale === 'en' ? 'Filters' : 'تصفية'}</button>
               <label className="ps-field ps-sort"><span>{locale === 'en' ? 'Sort by' : 'الترتيب'}</span>
                 <select value={query.sort} onChange={(event) => setQuery((current) => ({...current, sort: event.target.value, offset: 0}))}>
-                  {SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  {SORTS.map(([value, ar, en]) => <option key={value} value={value}>{locale === 'en' ? en : ar}</option>)}
                 </select>
               </label>
               <div className="ps-view" aria-label={locale === 'en' ? 'View' : 'العرض'}>

@@ -228,6 +228,74 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.equal(Number(publicItem.available), Number(candidate.available));
     });
 
+    await t.test('discovery search ranks, filters and scopes results without leaving the public gate', async () => {
+      const catalog = await call('/api/store/products?limit=1');
+      const candidate = catalog.data.items?.[0];
+      assert.ok(candidate?.sku && candidate?.name, 'no published product available for discovery');
+
+      const bySku = await call(`/api/store/search?q=${encodeURIComponent(candidate.sku)}&sort=relevance&limit=5`);
+      assert.equal(bySku.status, 200, JSON.stringify(bySku.data));
+      assert.equal(bySku.data.items[0]?.sku, candidate.sku, 'exact SKU hits must rank first');
+
+      const byName = await call(`/api/store/search?q=${encodeURIComponent(candidate.name)}&limit=5`);
+      assert.equal(byName.status, 200);
+      assert.ok(byName.data.items.some((item) => item.id === candidate.id), 'full name search missed the product');
+
+      const bootstrap = await call('/api/store/bootstrap?channel=WEB');
+      const productType = (bootstrap.data.filterOptions?.productType || []).find((option) => option.count > 0)?.value;
+      assert.ok(productType, 'no product type filter option was published');
+      const filtered = await call(`/api/store/search?filters=${encodeURIComponent(`productType:${productType}`)}&limit=10`);
+      assert.equal(filtered.status, 200, JSON.stringify(filtered.data));
+      assert.ok(filtered.data.items.length > 0, 'product type filter returned no products');
+      assert.ok(filtered.data.items.every((item) => item.product_type === productType), 'product type filter leaked other types');
+
+      const categories = await call(`/api/store/categories?channel=WEB`);
+      const parent = categories.data.categories?.[0];
+      assert.ok(parent?.id, 'no published section was available for a temporary subsection');
+      const scopedProducts = (await call('/api/store/products?limit=2')).data.items;
+      assert.ok(scopedProducts.length >= 2, 'no public products were available for subsection scoping');
+      const childId = randomUUID();
+      const grandchildId = randomUUID();
+      const originalCategories = scopedProducts.map((item) => item.category_id);
+      await db.query('INSERT INTO categories(id,name,code,parent_id,active) VALUES($1,$2,$3,$4,true)',
+        [childId, `SUB${suffix}`, `SUB${suffix}`, parent.id]);
+      cleanup(() => db.query('DELETE FROM categories WHERE id=$1', [childId]));
+      await db.query('INSERT INTO categories(id,name,code,parent_id,active) VALUES($1,$2,$3,$4,true)',
+        [grandchildId, `GRAND${suffix}`, `GRAND${suffix}`, childId]);
+      cleanup(() => db.query('DELETE FROM categories WHERE id=$1', [grandchildId]));
+      try {
+        await db.query('UPDATE products SET category_id=$1 WHERE id=$2', [childId, scopedProducts[0].id]);
+        await db.query('UPDATE products SET category_id=$1 WHERE id=$2', [grandchildId, scopedProducts[1].id]);
+        const scoped = await call(`/api/store/search?subcategoryId=${encodeURIComponent(childId)}&limit=10`);
+        assert.equal(scoped.status, 200, JSON.stringify(scoped.data));
+        const scopedIds = new Set(scoped.data.items.map((item) => String(item.id)));
+        assert.ok(scopedIds.has(String(scopedProducts[0].id)), 'direct subsection product was missing');
+        assert.ok(scopedIds.has(String(scopedProducts[1].id)), 'descendant subsection product was missing');
+        const allowed = await db.query(`WITH RECURSIVE descendants(id) AS (
+            SELECT $1::uuid
+            UNION SELECT c.id FROM categories c JOIN descendants d ON c.parent_id=d.id
+          ) SELECT id FROM descendants`, [childId]);
+        const allowedIds = new Set(allowed.rows.map((row) => String(row.id)));
+        assert.ok(scoped.data.items.every((item) => allowedIds.has(String(item.category_id))), 'subsection filter leaked other sections');
+      } finally {
+        await db.query('UPDATE products SET category_id=$1 WHERE id=$2', [originalCategories[0], scopedProducts[0].id]);
+        await db.query('UPDATE products SET category_id=$1 WHERE id=$2', [originalCategories[1], scopedProducts[1].id]);
+        await db.query('DELETE FROM categories WHERE id=$1', [grandchildId]);
+        await db.query('DELETE FROM categories WHERE id=$1', [childId]);
+      }
+
+      const noncompliant = await db.query(`SELECT p.id,p.sku FROM products p
+        JOIN vw_noncompliant_products nc ON nc.product_id=p.id
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true LIMIT 1`);
+      if (noncompliant.rowCount) {
+        const unsafe = noncompliant.rows[0];
+        const unsafeSearch = await call(`/api/store/search?q=${encodeURIComponent(unsafe.sku)}&limit=20`);
+        assert.ok(!unsafeSearch.data.items.some((item) => item.id === unsafe.id), 'discovery search leaked a non-compliant product');
+        const unsafeSuggest = await call(`/api/store/suggest?q=${encodeURIComponent(unsafe.sku)}&limit=12`);
+        assert.ok(!unsafeSuggest.data.items.some((item) => item.id === unsafe.id), 'suggestions leaked a non-compliant product');
+      }
+    });
+
     await t.test('channel price list is used by the public store', async () => {
       const buyerCatalog = await call('/api/db/store/catalog', { session: buyer });
       const product = buyerCatalog.data.items.find((item) => item.price !== null);
