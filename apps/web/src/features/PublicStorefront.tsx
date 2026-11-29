@@ -675,10 +675,10 @@ export default function PublicStorefront() {
     }
     setReviewBusy(true);
     try {
-      await apiRequest('/api/store/reviews', {method: 'POST', body: JSON.stringify({
+      await apiRequest('/api/store/reviews', {method: 'POST', body: {
         productId: detailId, rating: reviewDraft.rating, title: reviewDraft.title,
         body: reviewDraft.body, channelCode,
-      })});
+      }});
       setReviewDraft({rating: 5, title: '', body: ''});
       await refreshReviews(detailId);
       setNotice(locale === 'en' ? 'Review sent for moderation.' : 'تم إرسال المراجعة للمراجعة.');
@@ -691,7 +691,7 @@ export default function PublicStorefront() {
   const markHelpful = useCallback(async (reviewId: string) => {
     if (!signedIn) return;
     try {
-      const data: any = await apiRequest(`/api/store/reviews/${encodeURIComponent(reviewId)}/helpful`, {method: 'POST', body: '{}'});
+      const data: any = await apiRequest(`/api/store/reviews/${encodeURIComponent(reviewId)}/helpful`, {method: 'POST', body: {}});
       setReviews((current) => current.map((item) => item.id === reviewId ? {...item, helpful_count: data.helpfulCount} : item));
     } catch { /* keep the last known count */ }
   }, [signedIn]);

@@ -203,6 +203,14 @@ function normalize(r: Row, i: number): Product {
     price: Number(r.price ?? 0),
     stock: Number(r.available ?? r.stock ?? 0),
     barcode: String(r.barcode ?? ''),
+    image: String(r.main_image ?? r.image ?? ''),
+    brand: String(r.brand ?? ''),
+    country: String(r.origin_country ?? ''),
+    manufacturer: String(r.manufacturer ?? ''),
+    material: String(r.material ?? '').split(',').map((x) => x.trim()).filter(Boolean),
+    colors: String(r.color ?? '').split(',').map((x) => x.trim()).filter(Boolean),
+    sizes: String(r.size_label ?? '').split(',').map((x) => x.trim()).filter(Boolean),
+    unit: String(r.unit ?? r.unit_label ?? 'قطعة'),
   };
 }
 
@@ -331,6 +339,8 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
       unit ? `${unit.label || unit.code} ×${unit.conversion}` : null,
     ].filter(Boolean).join(' · ');
   };
+  const imageSrc = (url: string) => (url.startsWith('data:') || url.startsWith('http') || url.startsWith('/images/'))
+    ? url : `${getApiBase()}${url}`;
   const toggleSpec = (key: 'colors' | 'sizes' | 'shapes' | 'materials', value: string) => setForm((f) => {
     const list = f[key] || [];
     return { ...f, [key]: list.includes(value) ? list.filter((x) => x !== value) : [...list, value] };
@@ -741,7 +751,7 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
             return <article key={p.id} className={'cat-card' + (selected.includes(p.id) ? ' sel' : '')} onClick={() => openEdit(p)}>
               <input className="cat-check" type="checkbox" checked={selected.includes(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => toggleSelect(p.id)} aria-label={`تحديد ${p.name}`} />
               <div className="cat-media" style={{ ['--m1' as any]: m1, ['--m2' as any]: m2, ['--mi' as any]: mi }}>
-                {p.image ? <img src={p.image.startsWith('data:') || p.image.startsWith('http') ? p.image : `${getApiBase()}${p.image}`} alt={p.name} /> : <ProductIcon className="cat-media-icon" size={46} strokeWidth={1.2} />}
+                {p.image ? <img src={imageSrc(p.image)} alt={p.name} /> : <ProductIcon className="cat-media-icon" size={46} strokeWidth={1.2} />}
                 <div className="cat-badges">
                   <span className={'cat-badge ' + (p.status === 'active' ? 'ok' : 'mute')}>{STATUSES.find(([v]) => v === p.status)?.[1] || p.status}</span>
                   <span className={'cat-badge ' + stockState}>{p.stock <= 0 ? 'نفد' : p.stock <= 20 ? 'مخزون منخفض' : 'متوفر'}</span>
@@ -888,7 +898,7 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
                 <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => void upload(e.target.files)} />
                 <button className="cat-btn ghost sm" disabled={uploading} onClick={() => fileInput.current?.click()}>اختيار صور</button>
               </div>
-              {form.gallery.length > 0 && <div className="cat-thumbs">{form.gallery.map((url, i) => <div key={`${url}-${i}`} className={'cat-thumb' + (url === form.image ? ' main' : '')}><img src={url.startsWith('data:') || url.startsWith('http') ? url : `${getApiBase()}${url}`} alt={`صورة ${i + 1}`} /><button title="إزالة" onClick={() => setForm((f) => ({ ...f, gallery: f.gallery.filter((_, j) => j !== i), image: f.image === url ? (f.gallery.find((_, j) => j !== i) || '') : f.image }))}><X size={12} /></button></div>)}</div>}
+              {form.gallery.length > 0 && <div className="cat-thumbs">{form.gallery.map((url, i) => <div key={`${url}-${i}`} className={'cat-thumb' + (url === form.image ? ' main' : '')}><img src={imageSrc(url)} alt={`صورة ${i + 1}`} /><button title="إزالة" onClick={() => setForm((f) => ({ ...f, gallery: f.gallery.filter((_, j) => j !== i), image: f.image === url ? (f.gallery.find((_, j) => j !== i) || '') : f.image }))}><X size={12} /></button></div>)}</div>}
               <div className="cat-fields" style={{ marginTop: 14 }}>
                 <div className="cat-field wide"><label>لون خلفية البطاقة عند عدم وجود صورة</label><div className="cat-chip" style={{ gap: 8 }}> {TONES.map((t, i) => <button key={i} className={'cat-chip' + (Number(form.tone) === i ? ' on' : '')} style={{ width: 34, height: 34, padding: 0, background: `linear-gradient(135deg,${t[0]},${t[1]})`, borderColor: Number(form.tone) === i ? t[2] : undefined }} onClick={() => setField('tone', String(i))} aria-label={`لون ${i + 1}`} />)}</div><span className="cat-help">يظهر هذا اللون في بطاقة المنتج إذا لم تُرفق صورة.</span></div>
               </div>

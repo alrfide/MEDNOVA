@@ -1449,11 +1449,11 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
   // -------------------------------------------------------------------------
   app.get('/api/db/reports/catalog', ...readAll, async (req, res) => {
     const values = []; const where = [];
-    if (req.query.categoryId) { if (!uuid.safeParse(req.query.categoryId).success) return fail(res, 400, 'INVALID_CATEGORY_ID'); values.push(req.query.categoryId); where.push(`category_id=$${values.length}`); }
+    if (req.query.categoryId) { if (!uuid.safeParse(req.query.categoryId).success) return fail(res, 400, 'INVALID_CATEGORY_ID'); values.push(req.query.categoryId); where.push(`v.category_id=$${values.length}`); }
     if (req.query.brandId) { if (!uuid.safeParse(req.query.brandId).success) return fail(res, 400, 'INVALID_BRAND_ID'); values.push(req.query.brandId); where.push(`product_id IN (SELECT id FROM products WHERE brand_id=$${values.length})`); }
-    if (req.query.search) { values.push('%' + String(req.query.search).slice(0, 100) + '%'); where.push(`(product_name ILIKE $${values.length} OR product_sku ILIKE $${values.length} OR variant_sku ILIKE $${values.length} OR barcode ILIKE $${values.length})`); }
+    if (req.query.search) { values.push('%' + String(req.query.search).slice(0, 100) + '%'); where.push(`(v.product_name ILIKE $${values.length} OR v.product_sku ILIKE $${values.length} OR v.variant_sku ILIKE $${values.length} OR v.barcode ILIKE $${values.length})`); }
     values.push(Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000));
-    try { res.json({ items: (await query(`SELECT * FROM vw_catalog_items ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY category,product_name LIMIT $${values.length}`, values)).rows }); }
+    try { res.json({ items: (await query(`SELECT v.*, p.main_image FROM vw_catalog_items v JOIN products p ON p.id=v.product_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY v.category,v.product_name LIMIT $${values.length}`, values)).rows }); }
     catch { return fail(res, 500, 'CATALOG_REPORT_FAILED'); }
   });
 

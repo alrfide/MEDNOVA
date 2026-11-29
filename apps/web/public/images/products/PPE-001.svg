@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480" role="img" aria-label="كمامة N95">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#eaf7ef"/><stop offset="1" stop-color="#ccebd7"/></linearGradient></defs>
+<rect width="480" height="480" rx="28" fill="url(#g)"/>
+<circle cx="240" cy="200" r="145" fill="#ffffff" opacity="0.45"/>
+<g transform="translate(120,90) scale(3.6)" fill="none" stroke="#3f9466" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 24c8-6 32-6 40 0l-4 18c-10 8-22 8-32 0z"/><path d="M12 24l-6-4M52 24l6-4M20 42c8 4 16 4 24 0"/></g>
+<text x="240" y="370" text-anchor="middle" font-family="Cairo, Arial, sans-serif" font-size="24" font-weight="700" fill="#3f9466">كمامة N95</text>
+<text x="240" y="404" text-anchor="middle" font-family="monospace" font-size="18" fill="#3f9466" opacity="0.85">PPE-001</text>
+</svg>

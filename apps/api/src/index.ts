@@ -47,7 +47,8 @@ app.use((req:any,res:any,next:any)=>{if(req.path==='/auth/demo-login'||req.path.
 const JWT_SECRET=process.env.JWT_SECRET;
 const roles=['admin','accountant','warehouse','sales','buyer'] as const;
 type Role=typeof roles[number];
-const demoUsers=roles.map((role,i)=>({id:String(i+1),name:['مدير النظام','المحاسب','أمين المستودع','مندوب المبيعات','المشتري التجاري'][i],role,username:role}));
+// Demo identities must be valid UUIDs: audited writes store actor_id in a uuid column.
+const demoUsers=roles.map((role,i)=>({id:`00000000-0000-4000-8000-${String(i+1).padStart(12,'0')}`,name:['مدير النظام','المحاسب','أمين المستودع','مندوب المبيعات','المشتري التجاري'][i],role,username:role}));
 function parseCookies(header:string=''){const out:Record<string,string>={};for(const part of header.split(';')){const i=part.indexOf('=');if(i>0){const k=part.slice(0,i).trim();try{out[k]=decodeURIComponent(part.slice(i+1).trim())}catch{}}}return out;}
 const SESSION_COOKIE='mednova_session';const CSRF_COOKIE='mednova_csrf';
 function setSessionCookies(res:any,token:string){const csrf=randomUUID().replace(/-/g,'');const secure=production?'; Secure':'';res.setHeader('Set-Cookie',[`${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800${secure}`,`${CSRF_COOKIE}=${csrf}; Path=/; SameSite=Lax; Max-Age=28800${secure}`]);}

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480" role="img" aria-label="أوميبرازول 20 مج">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8f6f7"/><stop offset="1" stop-color="#c7e6e6"/></linearGradient></defs>
+<rect width="480" height="480" rx="28" fill="url(#g)"/>
+<circle cx="240" cy="200" r="145" fill="#ffffff" opacity="0.45"/>
+<g transform="translate(120,90) scale(3.6)" fill="none" stroke="#2f8c88" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22l20-10 20 10v20L32 52 12 42z"/><path d="M12 22l20 10 20-10M32 32v20"/></g>
+<text x="240" y="370" text-anchor="middle" font-family="Cairo, Arial, sans-serif" font-size="24" font-weight="700" fill="#2f8c88">أوميبرازول 20 مج</text>
+<text x="240" y="404" text-anchor="middle" font-family="monospace" font-size="18" fill="#2f8c88" opacity="0.85">MED-007</text>
+</svg>
