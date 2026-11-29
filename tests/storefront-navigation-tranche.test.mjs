@@ -50,7 +50,7 @@ test('storefront navigation is functional, deduplicated and allowlisted', () => 
   assert.ok(ui.includes('scrollToCatalog()'), 'category/collection links must reveal results');
   assert.ok(ui.includes('!optionList(facet, locale).length'), 'empty facets must not render');
   assert.ok(ui.includes('aria-current='), 'active navigation needs an accessible state');
-  assert.ok(css.includes('.ps-nav > button.on'), 'active navigation needs visible styling');
+  assert.match(css, /\.ps-nav\s*>\s*button\.on/, 'active navigation needs visible styling');
   assert.ok(!/href="\/\//.test(ui), 'protocol-relative links are not allowed');
   assert.ok(!/dangerouslySetInnerHTML/.test(ui), 'raw HTML must never be rendered');
 });

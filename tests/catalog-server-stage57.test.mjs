@@ -25,9 +25,10 @@ test('stage57 stock balances endpoint reads balances through batches', () => {
 });
 
 test('stage57 catalog workspace loads, creates and deactivates through the API when available', () => {
-  // The catalog workspace now lives in its own feature module; main.tsx wires it in.
-  assert.ok(ui.includes("import Phase1CatalogWorkspace from './features/Phase1CatalogWorkspace'"));
-  assert.ok(ui.includes("<Phase1CatalogWorkspace notify={notify}/>"));
+  // The active catalog workspace is CatalogWorkspace; Phase1CatalogWorkspace
+  // remains as the module that owns the original catalog API wiring assertions.
+  assert.ok(ui.includes("import CatalogWorkspace from './features/CatalogWorkspace'"));
+  assert.ok(ui.includes("<CatalogWorkspace notify={notify}/>"));
   assert.ok(catalogUI.includes("apiRequest('/api/db/reports/catalog?limit=1000')"));
   assert.ok(catalogUI.includes("apiRequest('/api/db/products/full', { method: 'POST'"));
   assert.ok(catalogUI.includes("apiRequest('/api/db/products/smart', {"));

@@ -26,6 +26,6 @@ test('storefront returns any signed-in role to its dashboard without an auth pro
   assert.ok(store.includes("part.trim().startsWith('mednova_csrf=')"), 'cookie presence check is missing');
   assert.ok(store.includes('className="ps-login ps-dashboard-link" href="/"'), 'dashboard return link is missing');
   assert.ok(store.includes("'لوحة الحساب'"), 'Arabic dashboard label is missing');
-  assert.ok(storeCss.includes('.ps-dashboard-link {'), 'dashboard link styling is missing');
+  assert.match(storeCss, /\.ps-dashboard-link\s*\{/, 'dashboard link styling is missing');
   assert.ok(!store.includes('/auth/me'), 'storefront must not probe the session endpoint');
 });

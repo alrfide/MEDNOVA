@@ -26,6 +26,6 @@ test('stage 3.3-3.4 storefront exposes keyboard, screen-reader and metadata affo
   assert.ok(ui.includes("aria-label={`${locale === 'en' ? 'Cart' : 'السلة'} (${cartCount})`}"));
   assert.match(ui, /role="status"/);
   assert.match(ui, /meta\[name="description"\]/);
-  assert.match(css, /\.ps-store :focus-visible \{ outline:/);
-  assert.match(css, /\.ps-skip-link:focus \{ top: 0; \}/);
+  assert.match(css, /\.ps-store :focus-visible\s*\{\s*outline:/);
+  assert.match(css, /\.ps-skip-link:focus\s*\{\s*top:\s*0/);
 });

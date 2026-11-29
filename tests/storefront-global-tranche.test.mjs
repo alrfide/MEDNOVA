@@ -16,7 +16,7 @@ test('storefront exposes a published-channel switcher that drives all reads', ()
   assert.ok(ui.includes('filters: serializeFilters(query.filters), channel: channelCode'), 'catalog ignores the active channel');
   assert.ok(ui.includes('products/${encodeURIComponent(detailId)}?channel=${encodeURIComponent(channelCode)}'), 'detail ignores the active channel');
   assert.ok(ui.includes('source.channel || channelCode'), 'content blocks ignore the active channel');
-  assert.ok(css.includes('.ps-channel {'), 'channel switcher styling is missing');
+  assert.match(css, /\.ps-channel\s*[,{]/, 'channel switcher styling is missing');
 });
 
 test('storefront wishlist is client-only and never becomes an order by itself', () => {
@@ -61,7 +61,7 @@ test('storefront adds a persisted language switch and channel-aware price refres
   assert.ok(ui.includes('const lastChannelRef = useRef(channelCode);'), 'channel change is not detected');
   assert.ok(ui.includes('Prices were refreshed for the selected channel.'), 'channel price refresh notice is missing');
   assert.ok(ui.includes('setCart((current) => current.map((line) => prices.has(String(line.productId))'), 'cart prices are not refreshed');
-  assert.ok(css.includes('.ps-lang {'), 'language switch styling is missing');
+  assert.match(css, /\.ps-lang\s*[,{]/, 'language switch styling is missing');
 });
 
 test('recently viewed history is bounded, deduped and client-only', async () => {
@@ -115,6 +115,6 @@ test('product comparison is bounded, deduped and read-only', async () => {
   assert.ok(ui.includes('className="ps-compare-bar"'), 'compare bar is missing');
   assert.ok(ui.includes('className="ps-compare-table"'), 'compare table is missing');
   assert.ok(ui.includes('aria-pressed={comparing}'), 'compare toggle state is not exposed');
-  assert.ok(css.includes('.ps-compare-table {'), 'compare table styling is missing');
+  assert.match(css, /\.ps-compare-table\s*[,{]/, 'compare table styling is missing');
   assert.ok(!ui.includes('/api/store/orders'), 'comparison must never post an order');
 });

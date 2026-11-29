@@ -34,7 +34,8 @@ test('stage56 auth routes use the throttle middleware, never the raw limiter', (
 });
 
 test('stage56 demo login looks up the user by the parsed role value', () => {
-  assert.ok(api.includes('demoUsers.find(u=>u.role===parsed.data.role)'));
+  assert.ok(api.includes('await demoUser(parsed.data.role)'), 'parsed role must be the demo lookup key');
+  assert.match(api, /async function demoUser\(role:string\)[\s\S]*?WHERE username=\$1 AND status=\$2/, 'demo users must come from the database');
   assert.doesNotMatch(api, /demoUsers\.find\(u=>u\.role===parsed\.data\)/);
 });
 
