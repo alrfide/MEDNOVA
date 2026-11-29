@@ -1,5 +1,5 @@
 -- MEDNOVA development snapshot
--- Schema: migrations 001-031 + catalog data. Generated with pg_dump 19 (--no-owner --no-privileges).
+-- Schema: migrations 001-032 + catalog data. Generated with pg_dump 19 (--no-owner --no-privileges).
 -- Auth sessions, reset tokens, preview tokens and idempotency keys are excluded on purpose.
 -- \restrict/\unrestrict lines and the PG17+ SET transaction_timeout were removed so the
 -- file also restores on PostgreSQL 16 (the version pinned in docker-compose.yml).
@@ -8,13 +8,15 @@
 -- PostgreSQL database dump
 --
 
+\restrict BZ597AdPw1yUP2qehHdi2cNeS7Y1grjWcoLDbSMCedQqe0awfMuYyJMKZw8cf7o
+
 -- Dumped from database version 19.0
 -- Dumped by pg_dump version 19.0
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
--- SET transaction_timeout = 0; (PG17+ only; omitted for PostgreSQL 16 compatibility)
+-- SET transaction_timeout = 0; (PG17+ only)
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -382,6 +384,22 @@ CREATE TABLE public.brands (
 
 
 --
+-- Name: bulk_review_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bulk_review_actions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    product_id uuid NOT NULL,
+    field_code text NOT NULL,
+    from_status text,
+    to_status text NOT NULL,
+    reason text,
+    performed_by uuid,
+    performed_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: bundle_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -632,6 +650,25 @@ CREATE TABLE public.manufacturers (
     license_verified_at timestamp with time zone,
     license_verified_by uuid,
     CONSTRAINT manufacturers_license_status_check CHECK ((license_status = ANY (ARRAY['unverified'::text, 'verified'::text, 'expired'::text, 'rejected'::text])))
+);
+
+
+--
+-- Name: market_signals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_signals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    product_id uuid,
+    signal_type text NOT NULL,
+    source text NOT NULL,
+    value text,
+    numeric_value numeric(14,4),
+    observed_at timestamp with time zone DEFAULT now() NOT NULL,
+    notes text,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_signals_signal_type_check CHECK ((signal_type = ANY (ARRAY['price'::text, 'availability'::text, 'demand'::text, 'tender'::text, 'competitor'::text, 'regulation'::text, 'other'::text])))
 );
 
 
@@ -1003,6 +1040,31 @@ CREATE TABLE public.product_collections (
 
 
 --
+-- Name: product_complaint_cases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_complaint_cases (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    product_id uuid NOT NULL,
+    complainant text,
+    channel text DEFAULT 'phone'::text NOT NULL,
+    description text NOT NULL,
+    severity text DEFAULT 'medium'::text NOT NULL,
+    status text DEFAULT 'open'::text NOT NULL,
+    reported_by uuid,
+    reported_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_by uuid,
+    resolved_at timestamp with time zone,
+    resolution_notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT product_complaint_cases_channel_check CHECK ((channel = ANY (ARRAY['phone'::text, 'email'::text, 'portal'::text, 'field'::text, 'regulator'::text, 'other'::text]))),
+    CONSTRAINT product_complaint_cases_severity_check CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'critical'::text]))),
+    CONSTRAINT product_complaint_cases_status_check CHECK ((status = ANY (ARRAY['open'::text, 'triaged'::text, 'investigating'::text, 'resolved'::text, 'closed'::text])))
+);
+
+
+--
 -- Name: product_content_modules; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1229,6 +1291,32 @@ CREATE TABLE public.product_quantity_prices (
     CONSTRAINT product_quantity_prices_min_quantity_check CHECK ((min_quantity > (0)::numeric)),
     CONSTRAINT product_quantity_prices_tier_check CHECK ((tier = ANY (ARRAY['wholesale'::text, 'retail'::text, 'customer_specific'::text]))),
     CONSTRAINT product_quantity_prices_unit_price_check CHECK ((unit_price >= (0)::numeric))
+);
+
+
+--
+-- Name: product_recall_cases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_recall_cases (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    product_id uuid NOT NULL,
+    title text NOT NULL,
+    reason text NOT NULL,
+    severity text DEFAULT 'medium'::text NOT NULL,
+    status text DEFAULT 'open'::text NOT NULL,
+    batch_number text,
+    lot_number text,
+    affected_quantity numeric(12,3),
+    reported_by uuid,
+    reported_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_by uuid,
+    resolved_at timestamp with time zone,
+    resolution_notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT product_recall_cases_severity_check CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'critical'::text]))),
+    CONSTRAINT product_recall_cases_status_check CHECK ((status = ANY (ARRAY['open'::text, 'investigating'::text, 'resolved'::text, 'closed'::text])))
 );
 
 
@@ -2226,7 +2314,7 @@ COPY public.admin_jobs (id, kind, payload, status, attempts, run_at, last_error,
 COPY public.admin_settings (key, value, group_name, label, value_type, description, options, updated_by, updated_at, public_visible) FROM stdin;
 store_name_en	"MEDNOVA"	store	اسم المتجر (إنجليزي)	text	\N	[]	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-27 20:20:27.273897+03	t
 store_phone	""	store	هاتف المتجر	text	\N	[]	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-27 20:20:27.345027+03	t
-store_slogan	"صحة أفضل بإمداد موثوق"	store	شعار المتجر	text	\N	[]	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-28 22:37:42.695194+03	f
+store_slogan	"صحة أفضل بإمداد موثوق"	store	شعار المتجر	text	\N	[]	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-29 04:50:29.763219+03	f
 footer_text	"© MEDNOVA — جميع الحقوق محفوظة"	appearance	نص التذييل	text	\N	[]	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-27 20:20:27.191374+03	t
 enable_returns	true	checkout	تفعيل المرتجعات	boolean	\N	[]	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-27 20:20:27.203656+03	f
 require_login	false	checkout	طلب تسجيل الدخول للشراء	boolean	\N	[]	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-27 20:20:27.210285+03	f
@@ -2266,8 +2354,8 @@ df5aac65-4227-41fd-a308-0d21fa6bf16f	MAINTENANCE	قرب موعد صيانة جه
 --
 
 COPY public.app_users (id, username, full_name, email, phone, password_hash, role, status, created_at, updated_at, failed_login_count, locked_until) FROM stdin;
-16050f8c-fb13-4f80-ba7d-46fd09991982	buyer	المشتري التجاري	buyer@mednova.local	\N	scrypt$97238dd8579af58bbf6a92b050c03cde$5e0d69915a8e06dd0181a1f64c9c33a0845254dbe5d800f04d594ad42414be2ad97b48f66a273d0c2fc93e8a364a03221343d152a48ffa7e0087e4959492d022	buyer	active	2026-11-26 23:19:23.067413+03	2026-11-28 22:37:25.277613+03	0	\N
-ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin	مدير النظام	admin@mednova.local	\N	scrypt$339ac7f53775c62495d266216d4dc6e8$5b7beac0784cf343f7f4c0c57019681aa1c35ad96482286e9407d65e6509e30b8d67c156575b3f0d4f79e4aa250d0d9c667c4588d02a6eef174cebe06acd8a42	admin	active	2026-11-26 21:02:36.48931+03	2026-11-28 22:47:05.513354+03	0	\N
+ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin	مدير النظام	admin@mednova.local	\N	scrypt$339ac7f53775c62495d266216d4dc6e8$5b7beac0784cf343f7f4c0c57019681aa1c35ad96482286e9407d65e6509e30b8d67c156575b3f0d4f79e4aa250d0d9c667c4588d02a6eef174cebe06acd8a42	admin	active	2026-11-26 21:02:36.48931+03	2026-11-29 04:50:12.222893+03	0	\N
+16050f8c-fb13-4f80-ba7d-46fd09991982	buyer	المشتري التجاري	buyer@mednova.local	\N	scrypt$97238dd8579af58bbf6a92b050c03cde$5e0d69915a8e06dd0181a1f64c9c33a0845254dbe5d800f04d594ad42414be2ad97b48f66a273d0c2fc93e8a364a03221343d152a48ffa7e0087e4959492d022	buyer	active	2026-11-26 23:19:23.067413+03	2026-11-29 04:50:12.450718+03	0	\N
 2d250803-fc01-4582-83af-d95145f45e54	accountant	المحاسب	accountant@mednova.local	\N	scrypt$3ead3e69fdf78e67923aff189064c8df$7080aff3e8d839430c0c313b902927cf8eab589dc8734f2205815d932f900e9c64d4f7ea06f6cfbbed6789549ec2aa0c3fcd03f08fc63ce1b46e64e1786c487b	accountant	active	2026-11-26 23:19:22.753408+03	2026-11-26 23:19:59.423897+03	0	\N
 e0265f6e-3dfb-45d8-b85b-b8a2cde6ecb1	warehouse	أمين المستودع	warehouse@mednova.local	\N	scrypt$94ac708ccba4a179085c4c4ecd1fc67d$f56b52fcaf202466db32891847fe34b4fe9da7e649c852edd8da463dd6d96727acea1fb3ae89053afd68a7a0147176248dcb9ff817c0c911a274796812bb54ae	warehouse	active	2026-11-26 23:19:22.864458+03	2026-11-26 23:19:59.624686+03	0	\N
 3f906777-304a-43f4-b68a-1ed3392e334b	sales	مندوب المبيعات	sales@mednova.local	\N	scrypt$321038da05cdc7a0a511c0f0c3da93da$e3484e2fa6b1785a07dbfd7fd4038cb0d27a9ae0d19c57c5dcbe0934b3cf5f73862bf6b7e8487d570b4314e3008fd9623e6a24775bc829a1338cf1649298676d	sales	active	2026-11-26 23:19:22.967907+03	2026-11-26 23:19:59.796677+03	0	\N
@@ -4424,6 +4512,426 @@ a4a53892-6c70-48a1-a9d6-409c069a5ab8	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channe
 0a95cb53-f75e-409c-aa53-e07fed9fd091	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	4a86d445-8600-4da4-a646-856f77c4afb5	{}	2026-11-28 22:37:42.677509+03
 710dfcb4-a67f-4314-afad-764a47292617	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-28 22:37:42.700195+03
 d5133e53-3411-4bd5-bff3-b7d609a696dd	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-28 22:47:05.539871+03
+57c65f13-d499-4323-9f42-c2e213e99671	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 01:55:23.622132+03
+d2f7101d-8e79-4c3a-a101-485f687d724a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 01:55:23.846801+03
+03d2e138-6270-4d78-9b1a-944ced4c55d1	16050f8c-fb13-4f80-ba7d-46fd09991982	login_success	user	16050f8c-fb13-4f80-ba7d-46fd09991982	{}	2026-11-29 01:55:23.846054+03
+9d3063d7-cf34-4930-bfdc-4a57de7aba8c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	9cf96b7b-72dd-4973-a518-b062e562607f	{"code": "TESTPAGE_EA3FC06B"}	2026-11-29 01:55:23.87343+03
+9ed4e8cd-4465-4ed7-8a85-765e90d7e90b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	d0f4d8b4-b09e-4241-9617-e14561de1bd1	{"code": "HERO_EA3FC06B", "pageId": "9cf96b7b-72dd-4973-a518-b062e562607f"}	2026-11-29 01:55:23.909777+03
+22a9f6a9-27b5-4fef-8bdd-481d3457245c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	9cf96b7b-72dd-4973-a518-b062e562607f	{"version": 1}	2026-11-29 01:55:24.152156+03
+e139ca4c-cd7b-414f-b9e2-9c9a26b89141	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 01:55:24.229308+03
+fe8725bf-4710-49c6-bdbe-08430b09a522	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	1b64e391-4366-4100-8250-835467c66863	{"code": "TESTEN_EA3FC06B"}	2026-11-29 01:55:24.305235+03
+4741d352-f4fe-4827-a80c-e8d3ba31bdd1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	3d2eaed1-3963-42e2-abb2-f6c809c77fdd	{"code": "I18N_EA3FC06B"}	2026-11-29 01:55:24.324302+03
+43880295-7b57-456c-866b-13001e5daf7d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	3079fc1d-75f9-4972-98f9-21b75d9e508a	{"code": "HERO_I18N_EA3FC06B", "pageId": "3d2eaed1-3963-42e2-abb2-f6c809c77fdd"}	2026-11-29 01:55:24.350053+03
+540fa01e-1b7e-4293-ba32-a500cda6015b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	3d2eaed1-3963-42e2-abb2-f6c809c77fdd	{"version": 1}	2026-11-29 01:55:24.387256+03
+9a192fc7-c3ec-49af-8616-fba08680d1c7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	6e1b87cd-ce36-4d49-8486-54a9816a1a92	{"code": "TESTEA3FC06B"}	2026-11-29 01:55:30.533512+03
+3ce82e0e-aaa5-4254-a02e-3fd16ce7833c	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	8fd6a780-df91-4691-aec2-41e3e50b240f	{"via": "buyer_store", "lineCount": 1}	2026-11-29 01:55:33.196922+03
+6be53627-20c7-4775-a9ee-0e4f93319293	16050f8c-fb13-4f80-ba7d-46fd09991982	review_submitted	product_review	7c8e987c-c4e8-44a5-a804-03086bb74c0e	{"rating": 4, "verified": false, "productId": "8ed0d364-1a07-4fab-8fc9-f07af9b3932b", "channelCode": "WEB"}	2026-11-29 01:55:33.361699+03
+1a6c3fa5-b4b2-4521-b762-e7396b0913f1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	review_moderated	product_review	7c8e987c-c4e8-44a5-a804-03086bb74c0e	{"to": "published", "from": "pending"}	2026-11-29 01:55:33.434485+03
+30333362-009e-479b-9ff3-41f6eb3fb160	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	317c08dc-67e8-49f5-9a03-90a2cf271eaa	{"via": "buyer_store", "lineCount": 1}	2026-11-29 01:55:36.566531+03
+a0f8e61d-17d9-4e1d-a91b-7eb8dea2e69d	16050f8c-fb13-4f80-ba7d-46fd09991982	payment_started	payment_attempt	44e06fed-284f-4c8c-977d-aa7aaaf03e65	{"amount": 100, "orderId": "317c08dc-67e8-49f5-9a03-90a2cf271eaa", "provider": "bank_transfer", "reference": "MTN-SO-1795906536568-62947927-721B77"}	2026-11-29 01:55:36.590242+03
+be9cb44d-1d85-4051-949e-e8b7ee6be3d5	ff0058eb-ad60-4596-bbce-28ed74b1bd32	payment_confirmed	payment_attempt	44e06fed-284f-4c8c-977d-aa7aaaf03e65	{"to": "succeeded", "from": "awaiting_payment", "orderId": "317c08dc-67e8-49f5-9a03-90a2cf271eaa"}	2026-11-29 01:55:36.651245+03
+de8be778-c9fd-475d-89ce-d74b7fcf7301	ff0058eb-ad60-4596-bbce-28ed74b1bd32	webhook_saved	webhook	e172c2fc-a827-4ac7-a536-20c4383f5a52	{"name": "Test EA3FC06B"}	2026-11-29 01:55:36.769689+03
+8ffa13c8-9f9d-4ff2-9bab-9fc6a6d1db66	ff0058eb-ad60-4596-bbce-28ed74b1bd32	job_queued	job	e2fb71a1-08b5-44a3-bf9d-7fc739b1d163	{"kind": "test.event_ea3fc06b"}	2026-11-29 01:55:36.792475+03
+a33f6345-203e-4b18-9bd2-9bf17bfcafcd	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_created	product_knowledge_entry	b2ffa058-378f-4e46-aad0-8038bd16139d	{"code": "TEST_KNOWLEDGE_EA3FC06B"}	2026-11-29 01:55:36.863989+03
+c97f5d3a-8ad9-4112-a7a8-46457ac2585d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_updated	product_knowledge_entry	b2ffa058-378f-4e46-aad0-8038bd16139d	{"fields": ["confidence"]}	2026-11-29 01:55:36.886075+03
+b53fc30a-dc6e-446e-bdfa-e66ef9fac7e1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_smart	product	77c67357-aeb5-48b6-bc76-8805da414673	{"sku": "ENR-EA3FC06B", "images": 0, "profileCode": "PPE"}	2026-11-29 01:55:36.942921+03
+7af5cfd1-f967-4805-827e-089c04f12eaa	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_updated	product	77c67357-aeb5-48b6-bc76-8805da414673	{"code": "TEST_PROP"}	2026-11-29 01:55:37.042433+03
+96db4147-0255-4754-a48b-48dec0eec5cc	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_deleted	product	77c67357-aeb5-48b6-bc76-8805da414673	{"code": "TEST_PROP"}	2026-11-29 01:55:37.058977+03
+b65f8e98-84db-4a0e-9f91-3b79c8700b63	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	747e5954-e7a5-4b4d-a215-afbff3db87f1	{"sku": "RX-EA3FC06B", "images": 0, "profileCode": null}	2026-11-29 01:55:37.10854+03
+fd49006a-eb19-491d-859f-6418a877d5f9	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	0d63f95a-7ec4-4c58-94d8-fdeb50055a75	{"docType": "leaflet", "version": "1", "productId": "747e5954-e7a5-4b4d-a215-afbff3db87f1"}	2026-11-29 01:55:37.249439+03
+48bd173d-15ee-4eb8-ad7e-7a9e0785fc3b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	0d63f95a-7ec4-4c58-94d8-fdeb50055a75	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 01:55:37.273346+03
+7b3dae48-5254-4bdc-a010-d053280eacd6	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_requested	dispense_authorization	f651c5eb-8127-4740-94be-f940096520ec	{"productId": "747e5954-e7a5-4b4d-a215-afbff3db87f1"}	2026-11-29 01:55:37.393957+03
+9790649f-0cdc-406d-bcfb-b9e1be9d1dca	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_decided	dispense_authorization	f651c5eb-8127-4740-94be-f940096520ec	{"decision": "approved"}	2026-11-29 01:55:37.412556+03
+15e8628d-7755-42a2-9742-3be3fe28b0fa	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	087b5a21-093d-4f10-93ed-33c84fc47225	{"via": "buyer_store", "lineCount": 1}	2026-11-29 01:55:37.428742+03
+b803e0fd-3cb6-4d3e-aea6-fbfa2ff8066f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion	batch	3c327f6e-efdd-4942-a0ed-e6346c81ba83	{"reason": "اختبار انحراف حراري", "minTemperature": 12}	2026-11-29 01:55:37.465993+03
+0997c66a-4416-45db-b54e-78b95edd7669	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion_resolved	batch	3c327f6e-efdd-4942-a0ed-e6346c81ba83	{"decision": "مقبول بعد مراجعة الاختبار"}	2026-11-29 01:55:37.491313+03
+1abbf393-fdb3-4ff0-93d1-0f0563a9e297	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	9cfdcc78-c10a-4458-8424-38b1d99a9959	{"sku": "CONTENT-EA3FC06B", "images": 0, "profileCode": null}	2026-11-29 01:55:37.53029+03
+e1e3d5be-d89b-4bbd-b737-02431e6d1b82	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	b537bf08-9008-41d2-856a-41dd71372ca7	{"productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959", "moduleType": "rich_text"}	2026-11-29 01:55:37.56781+03
+4c661650-aeb7-420b-9fc5-cd42de852872	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	b537bf08-9008-41d2-856a-41dd71372ca7	{"version": 1, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:37.614455+03
+ab8706c6-2e8b-4cb5-ba4c-8b5743f73fc0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	b537bf08-9008-41d2-856a-41dd71372ca7	{"fields": ["config"]}	2026-11-29 01:55:37.659105+03
+49a48d85-773e-4e9f-8f8a-ff276686f03a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_preview_issued	product_content_module	b537bf08-9008-41d2-856a-41dd71372ca7	{"productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:37.698279+03
+45ba3c39-96fd-4f76-87fd-37e2b3f11ccd	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	0c03bf86-f17f-4d39-abe3-c7b79fe392da	{"productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959", "moduleType": "safety"}	2026-11-29 01:55:37.723041+03
+d0059c7d-a977-4ac1-96b7-94448528375a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	b537bf08-9008-41d2-856a-41dd71372ca7	{"version": 2, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:37.763281+03
+5f4a3218-af2a-4810-a801-1c3ca0c6b5f7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	f547d1f6-fbe0-42ad-acac-727c30a2243a	{"productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959", "moduleType": "video"}	2026-11-29 01:55:37.853193+03
+9050e3d5-2522-473e-a7f2-5d5bba1b71e0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	f547d1f6-fbe0-42ad-acac-727c30a2243a	{"version": 1, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:37.881089+03
+78da8d77-4288-408b-9fac-cde3998c95e4	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	0ecf1db4-07b4-4e81-8893-b3a76958e384	{"docType": "ifu", "version": "1", "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:37.901211+03
+4efcee1f-3d3d-4e0f-b182-eca49a38d94f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	0ecf1db4-07b4-4e81-8893-b3a76958e384	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 01:55:37.921223+03
+ccc88475-53ae-4990-9094-2017c45e36ea	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	acf6f953-4b0a-4d76-a0c1-7d140ce6065f	{"productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959", "moduleType": "guide"}	2026-11-29 01:55:37.942475+03
+a66c7ce3-b212-47fb-bb86-c138167b3ea4	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	acf6f953-4b0a-4d76-a0c1-7d140ce6065f	{"version": 1, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:37.969362+03
+ae3a59f6-1b8e-440f-96de-866ab297ce43	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	4ae75f4a-3e24-4924-8c57-01d8a1192e87	{"code": "CONTENTEN_EA3FC06B"}	2026-11-29 01:55:38.004789+03
+d8ba0b5f-0ab9-42e3-be44-5566f387051b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	864d93f2-7f7d-40a1-9eeb-0e75e9546597	{"productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959", "moduleType": "rich_text"}	2026-11-29 01:55:38.030641+03
+be8e7495-2948-4c85-b7cc-6601ba21512a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	864d93f2-7f7d-40a1-9eeb-0e75e9546597	{"version": 1, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:38.059313+03
+3a885dca-3ba7-4239-b6a2-eb0b39698e1d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	abad69e9-1f43-4aa6-9b5c-d25fc5eb40ed	{"productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959", "moduleType": "rich_text"}	2026-11-29 01:55:38.11545+03
+ff8cb79d-4f22-4d72-b815-d3ec9704dedc	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	abad69e9-1f43-4aa6-9b5c-d25fc5eb40ed	{"version": 1, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:38.14411+03
+9f34dcb8-dba6-4768-9d24-ef46ee05847d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	abad69e9-1f43-4aa6-9b5c-d25fc5eb40ed	{"fields": ["code", "title", "visible", "sortOrder"]}	2026-11-29 01:55:38.165849+03
+8e69b134-f98f-47a3-bf7e-11820842fd23	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	abad69e9-1f43-4aa6-9b5c-d25fc5eb40ed	{"version": 2, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:38.217644+03
+39d2bbcd-0917-41fb-b1f9-bbc780029778	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	abad69e9-1f43-4aa6-9b5c-d25fc5eb40ed	{"fields": ["visible"]}	2026-11-29 01:55:38.260615+03
+4e1975d1-14ab-4927-a063-f266559e157a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	abad69e9-1f43-4aa6-9b5c-d25fc5eb40ed	{"version": 3, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:38.28904+03
+5d8c435c-256b-4d02-9140-d0d73e34a43f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	abad69e9-1f43-4aa6-9b5c-d25fc5eb40ed	{"fields": ["channelId"]}	2026-11-29 01:55:38.335986+03
+d85f518e-ea5b-41c4-82e1-a3367acacf5c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	abad69e9-1f43-4aa6-9b5c-d25fc5eb40ed	{"version": 4, "productId": "9cfdcc78-c10a-4458-8424-38b1d99a9959"}	2026-11-29 01:55:38.397818+03
+b10b2408-1bb3-45a0-94d2-92c417280393	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	4ae75f4a-3e24-4924-8c57-01d8a1192e87	{}	2026-11-29 01:55:38.646809+03
+94262c2f-cf18-4360-8f0d-6b1e0b0fd010	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	1b64e391-4366-4100-8250-835467c66863	{}	2026-11-29 01:55:38.95869+03
+d797af3c-2958-4b5b-8771-90d2a0746226	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 01:55:38.984585+03
+3c86c82d-0900-4631-81f0-334d6efd742e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:43:15.968917+03
+2f13d5dc-4657-4c03-b321-d1261726ee1e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:43:15.969798+03
+fb3d41aa-adbd-4940-a514-b0e33344dfcd	16050f8c-fb13-4f80-ba7d-46fd09991982	login_success	user	16050f8c-fb13-4f80-ba7d-46fd09991982	{}	2026-11-29 04:43:16.169494+03
+5460e404-ad48-4d9d-98d4-cbbe3eb250cd	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	66577b5d-c355-400e-a576-a07fd72dba7e	{"code": "TESTPAGE_C322F15F"}	2026-11-29 04:43:16.21205+03
+534c1926-ff3a-448f-b63c-925edeabea6c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	0d09743e-60a4-4eb5-97c8-74c10de85beb	{"code": "HERO_C322F15F", "pageId": "66577b5d-c355-400e-a576-a07fd72dba7e"}	2026-11-29 04:43:16.258164+03
+b6f597a6-f8ca-46f7-87d3-5c0ddb8ab882	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	66577b5d-c355-400e-a576-a07fd72dba7e	{"version": 1}	2026-11-29 04:43:16.621696+03
+1166a7ff-f254-4735-b607-d67b6ec0a0e0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:43:16.77145+03
+b49fbdbe-09b7-4402-aa45-5a0a38ce369c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	1213faa9-e4d5-40ce-8653-b1a50833bdb1	{"code": "TESTEN_C322F15F"}	2026-11-29 04:43:17.022093+03
+9d8bcfb1-5cc6-4e13-82dc-685fce90e85a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	dd7a9910-aecf-47ab-9f42-c42ddab3f078	{"code": "I18N_C322F15F"}	2026-11-29 04:43:17.044449+03
+5ee43312-b8ed-4959-bc22-87f37c459d77	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	0f27acce-5d03-4e08-a13f-65cfde70c3ac	{"code": "HERO_I18N_C322F15F", "pageId": "dd7a9910-aecf-47ab-9f42-c42ddab3f078"}	2026-11-29 04:43:17.073359+03
+e617291e-a0ea-433b-820f-5bdb189b0322	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	dd7a9910-aecf-47ab-9f42-c42ddab3f078	{"version": 1}	2026-11-29 04:43:17.103279+03
+2eb5ef57-8008-4070-a3c1-8640d2f45b3c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	939a162d-4f7a-4377-9682-0bc6e49028f6	{"code": "TESTC322F15F"}	2026-11-29 04:43:26.323984+03
+c8cac3a8-b198-499c-84f5-d720877987da	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	4d3cefef-70df-4dfa-89cd-e4f03feeb5a9	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:43:30.196276+03
+ed8f352a-ebca-4fe1-9f49-28d06c587a31	16050f8c-fb13-4f80-ba7d-46fd09991982	review_submitted	product_review	e517174c-383f-4f2e-8159-f87504815819	{"rating": 4, "verified": false, "productId": "8ed0d364-1a07-4fab-8fc9-f07af9b3932b", "channelCode": "WEB"}	2026-11-29 04:43:30.329148+03
+37488e22-d4f1-4ba2-abb3-b3fb9f62120d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	review_moderated	product_review	e517174c-383f-4f2e-8159-f87504815819	{"to": "published", "from": "pending"}	2026-11-29 04:43:30.406984+03
+d7dca55f-5641-41e1-a8ef-fe55bc571541	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	b3dd1ae2-67bf-4950-a5b0-22b90d804808	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:43:34.360457+03
+c7c7bb74-57ee-49bb-83e2-ce5fe7355c3a	16050f8c-fb13-4f80-ba7d-46fd09991982	payment_started	payment_attempt	a8df5c0d-6e55-495d-bbcd-7f0d4da1f98e	{"amount": 100, "orderId": "b3dd1ae2-67bf-4950-a5b0-22b90d804808", "provider": "bank_transfer", "reference": "MTN-SO-1795916614362-28B64A3A-CE0FDC"}	2026-11-29 04:43:34.38653+03
+9a100983-308f-40fa-a9af-bb193c0b88d7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	payment_confirmed	payment_attempt	a8df5c0d-6e55-495d-bbcd-7f0d4da1f98e	{"to": "succeeded", "from": "awaiting_payment", "orderId": "b3dd1ae2-67bf-4950-a5b0-22b90d804808"}	2026-11-29 04:43:34.446051+03
+ddd354ab-6766-49b7-a411-4c097c7ebc09	ff0058eb-ad60-4596-bbce-28ed74b1bd32	webhook_saved	webhook	9cd214c6-d95a-42c3-bc12-f4506fbede56	{"name": "Test C322F15F"}	2026-11-29 04:43:34.621936+03
+8ef0fef6-594c-4049-843a-8fbae4ba52a1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	job_queued	job	5e658236-6c8e-45cf-8c5b-0b990da78f41	{"kind": "test.event_c322f15f"}	2026-11-29 04:43:34.643086+03
+900e3bae-eba9-45ee-ad00-5ee481c6a1a7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_created	product_knowledge_entry	934a8e76-c8e2-4cdc-9609-04e083a0bd58	{"code": "TEST_KNOWLEDGE_C322F15F"}	2026-11-29 04:43:34.704494+03
+8bf6fa67-5efe-4db1-b1da-588c48018b14	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_updated	product_knowledge_entry	934a8e76-c8e2-4cdc-9609-04e083a0bd58	{"fields": ["confidence"]}	2026-11-29 04:43:34.729791+03
+8d288a5e-988a-4555-a650-2fddd2357173	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_smart	product	cce7efb8-af17-4e02-9e85-b39d5e073832	{"sku": "ENR-C322F15F", "images": 0, "profileCode": "PPE"}	2026-11-29 04:43:34.802696+03
+ba51e806-dafb-40c8-878f-29ba310337bf	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_updated	product	cce7efb8-af17-4e02-9e85-b39d5e073832	{"code": "TEST_PROP"}	2026-11-29 04:43:34.984433+03
+4469f448-5aac-4ea8-9a06-f4ce34aed82b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_deleted	product	cce7efb8-af17-4e02-9e85-b39d5e073832	{"code": "TEST_PROP"}	2026-11-29 04:43:35.00486+03
+b7455a9c-bbed-48fc-9b3d-475bfbec2520	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	d7c2c4e3-6c2b-4684-ae6d-66caac7d023b	{"sku": "RX-C322F15F", "images": 0, "profileCode": null}	2026-11-29 04:43:35.079486+03
+0411345f-951c-41b3-b438-8a7234089cd1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	dc4d5e3a-592f-4b6c-b360-27fb06f6521d	{"docType": "leaflet", "version": "1", "productId": "d7c2c4e3-6c2b-4684-ae6d-66caac7d023b"}	2026-11-29 04:43:35.271533+03
+dec13c10-c849-45d8-9d55-9b95d76c90d3	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	dc4d5e3a-592f-4b6c-b360-27fb06f6521d	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:43:35.307749+03
+d8717b37-303a-4a6d-beeb-36fc32537896	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_requested	dispense_authorization	ee21d12b-b8a2-46a6-af14-b63c7bce5d00	{"productId": "d7c2c4e3-6c2b-4684-ae6d-66caac7d023b"}	2026-11-29 04:43:35.49789+03
+a1f423bc-1254-4f4e-87f5-b15502d9eb04	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_decided	dispense_authorization	ee21d12b-b8a2-46a6-af14-b63c7bce5d00	{"decision": "approved"}	2026-11-29 04:43:35.527016+03
+beca46b1-9488-4363-bf34-1fed9c704fa4	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	a06f317d-fc76-460d-a234-02d8e273cf36	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:43:35.552423+03
+8f761677-f143-48f9-b2de-10fb048a7917	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion	batch	32c2a589-e20f-4904-983a-58044423a523	{"reason": "اختبار انحراف حراري", "minTemperature": 12}	2026-11-29 04:43:35.613797+03
+1bb999c2-5c09-49f5-a770-59d01b16bdb0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion_resolved	batch	32c2a589-e20f-4904-983a-58044423a523	{"decision": "مقبول بعد مراجعة الاختبار"}	2026-11-29 04:43:35.654998+03
+2acd27e3-1ab1-4a90-9213-311c70fdc5c0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	cc2517c0-8901-432f-a379-e4ec76c6b959	{"sku": "CONTENT-C322F15F", "images": 0, "profileCode": null}	2026-11-29 04:43:35.714745+03
+75124878-ec8c-4c9e-9421-e5c6c494bd4c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	6f6152f4-5c85-47ed-a58e-a8fa63ea8313	{"productId": "cc2517c0-8901-432f-a379-e4ec76c6b959", "moduleType": "rich_text"}	2026-11-29 04:43:35.774648+03
+b137ca68-3377-49bc-a695-4a38f8f464cb	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	6f6152f4-5c85-47ed-a58e-a8fa63ea8313	{"version": 1, "productId": "cc2517c0-8901-432f-a379-e4ec76c6b959"}	2026-11-29 04:43:35.855747+03
+00f4e65f-2b5e-4275-a1e9-8b8c31d1f32b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	6f6152f4-5c85-47ed-a58e-a8fa63ea8313	{"fields": ["config"]}	2026-11-29 04:43:35.933033+03
+7621819a-a0cd-4a08-9963-1878b782e1aa	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_preview_issued	product_content_module	6f6152f4-5c85-47ed-a58e-a8fa63ea8313	{"productId": "cc2517c0-8901-432f-a379-e4ec76c6b959"}	2026-11-29 04:43:35.996794+03
+515ada7d-92d0-4f9f-ad74-4b23b728d865	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	e549ff02-8f42-4e92-b7be-36bd637b0a0d	{"productId": "cc2517c0-8901-432f-a379-e4ec76c6b959", "moduleType": "safety"}	2026-11-29 04:43:36.038229+03
+d9ddc9eb-7df0-4e8b-8801-9acefbfa5254	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	6f6152f4-5c85-47ed-a58e-a8fa63ea8313	{"version": 2, "productId": "cc2517c0-8901-432f-a379-e4ec76c6b959"}	2026-11-29 04:43:36.11172+03
+a9262a3b-7a50-42e7-af99-870f41428786	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	fbd28505-e165-4b29-900b-573034d2d0d4	{"productId": "cc2517c0-8901-432f-a379-e4ec76c6b959", "moduleType": "video"}	2026-11-29 04:43:36.268804+03
+ffb88fe3-a4ef-454d-9799-6899bec2acea	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	fbd28505-e165-4b29-900b-573034d2d0d4	{"version": 1, "productId": "cc2517c0-8901-432f-a379-e4ec76c6b959"}	2026-11-29 04:43:36.314016+03
+ff6a2740-4bcd-4989-8564-7773a6f3df50	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	43024151-8423-4c08-b758-f3f13dd087f9	{"docType": "ifu", "version": "1", "productId": "cc2517c0-8901-432f-a379-e4ec76c6b959"}	2026-11-29 04:43:36.343142+03
+f0d74297-e073-47aa-9df3-bc4f525b6250	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	43024151-8423-4c08-b758-f3f13dd087f9	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:43:36.369828+03
+2db98809-d229-4c73-b2c4-cfc6ee50c5d0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	922a307b-caa8-4084-9638-6805782c96f3	{"productId": "cc2517c0-8901-432f-a379-e4ec76c6b959", "moduleType": "guide"}	2026-11-29 04:43:36.403901+03
+aad4dc49-5cee-487b-9ed1-563e536f2f57	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	922a307b-caa8-4084-9638-6805782c96f3	{"version": 1, "productId": "cc2517c0-8901-432f-a379-e4ec76c6b959"}	2026-11-29 04:43:36.440472+03
+872b18af-4c9c-4dfc-a206-c395e3a9c2c8	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	8567bdda-4108-4edd-9a40-847738a2bee1	{"code": "CONTENTEN_C322F15F"}	2026-11-29 04:43:36.487127+03
+3d759f9d-6a83-4dd2-835b-3d4a422b7e82	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	bfe6ac21-a585-4150-8599-34fb2ec4583f	{"productId": "cc2517c0-8901-432f-a379-e4ec76c6b959", "moduleType": "rich_text"}	2026-11-29 04:43:36.519688+03
+21120fd2-17bc-417f-84e4-65f89627e135	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	bfe6ac21-a585-4150-8599-34fb2ec4583f	{"version": 1, "productId": "cc2517c0-8901-432f-a379-e4ec76c6b959"}	2026-11-29 04:43:36.555984+03
+707c5942-9cc4-493e-841e-efb89f9982bb	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:44:19.476364+03
+11e22af6-3512-46ee-b627-b663a145617e	16050f8c-fb13-4f80-ba7d-46fd09991982	login_success	user	16050f8c-fb13-4f80-ba7d-46fd09991982	{}	2026-11-29 04:44:19.642406+03
+b1a62951-4be1-4069-a176-a715deecc404	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	3aa70152-6d89-4a6c-92ab-c8833cd1e986	{"code": "TESTPAGE_912A1BF1"}	2026-11-29 04:44:19.680069+03
+c41a5032-bf65-4b30-a9db-468ec707ec3c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:44:19.691843+03
+68b7f3b1-9424-44b6-93ff-45a3a31e1282	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	27d6b6ee-bd1b-45e1-a553-ec0a9de2825d	{"code": "HERO_912A1BF1", "pageId": "3aa70152-6d89-4a6c-92ab-c8833cd1e986"}	2026-11-29 04:44:19.713307+03
+94d759f3-37a0-4b7d-b09b-e3a29482f64d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	3aa70152-6d89-4a6c-92ab-c8833cd1e986	{"version": 1}	2026-11-29 04:44:20.070146+03
+2a5bd4d8-3472-4a6f-92c3-1baa328ee824	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	92606b16-5dc7-44ba-88be-9f4c63034ca0	{}	2026-11-29 04:49:05.857381+03
+f9ac5ac3-f49f-4e06-89f7-57d5d74f664b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:49:05.881434+03
+80ceb2fe-6d9d-4643-8f12-1b77f47049af	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:49:15.971283+03
+b813d6b8-497e-44b5-9215-b1c3f5acc9ec	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	cfed8c30-fa85-4843-9997-c425dd9b691c	{"code": "I18N_C29536C1"}	2026-11-29 04:49:16.424658+03
+0ad459bb-e2f9-4683-9b0f-8d59fe46b4c2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	a82ee6ab-d2d2-450e-84a9-58ea186c2a50	{"code": "HERO_I18N_C29536C1", "pageId": "cfed8c30-fa85-4843-9997-c425dd9b691c"}	2026-11-29 04:49:16.45464+03
+13fb7a0f-d743-4f25-8b11-1e39ec2a8ea2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	cfed8c30-fa85-4843-9997-c425dd9b691c	{"version": 1}	2026-11-29 04:49:16.479814+03
+1642b005-c784-4060-a47b-d18db91ed41a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:44:20.230859+03
+5c6c356d-3da5-4e06-abec-c21474f84ea7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	6dacb384-31fd-4df5-9624-378365c4c189	{"code": "TESTEN_912A1BF1"}	2026-11-29 04:44:20.419786+03
+8570f34e-045e-43bc-b163-4f7a0c741abb	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	2479b478-8bb5-40f2-a80a-4ddac274296c	{"code": "I18N_912A1BF1"}	2026-11-29 04:44:20.439052+03
+f09a5399-a29e-4d8a-98da-728c58062707	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	cb700e03-7035-44c5-b381-cac2df0825c0	{"code": "HERO_I18N_912A1BF1", "pageId": "2479b478-8bb5-40f2-a80a-4ddac274296c"}	2026-11-29 04:44:20.462459+03
+7d707069-246c-4b93-a7e1-99dee87462c6	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	2479b478-8bb5-40f2-a80a-4ddac274296c	{"version": 1}	2026-11-29 04:44:20.492067+03
+c301f8c7-025b-4a96-84ae-22fef6480de5	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	5700dc9c-c08a-4e4d-90b8-6b20f02825d1	{"code": "TEST912A1BF1"}	2026-11-29 04:44:27.600346+03
+8b171610-bf6a-40b4-94bd-90053ab07b0b	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	a3a6682c-a70d-4c69-9127-b2615e7fd929	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:44:31.124406+03
+213429fd-43f8-4549-872b-279e0418879e	16050f8c-fb13-4f80-ba7d-46fd09991982	review_submitted	product_review	2898be4d-6303-4246-b948-03edd6d0cb24	{"rating": 4, "verified": false, "productId": "8ed0d364-1a07-4fab-8fc9-f07af9b3932b", "channelCode": "WEB"}	2026-11-29 04:44:31.249169+03
+717000ba-f0b5-4b34-9896-7bd6e291dd83	ff0058eb-ad60-4596-bbce-28ed74b1bd32	review_moderated	product_review	2898be4d-6303-4246-b948-03edd6d0cb24	{"to": "published", "from": "pending"}	2026-11-29 04:44:31.313844+03
+5f1c2bba-4788-4fc2-ade1-874cbbf0e96f	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	8fa1da9f-b5d1-45c9-abe9-dce33b9d37da	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:44:34.941778+03
+21ae0c9f-4b9c-4fe2-8393-c59b763a058c	16050f8c-fb13-4f80-ba7d-46fd09991982	payment_started	payment_attempt	fce1b84e-bd4e-4248-a333-6332e0622aea	{"amount": 100, "orderId": "8fa1da9f-b5d1-45c9-abe9-dce33b9d37da", "provider": "bank_transfer", "reference": "MTN-SO-1795916674943-BE43D742-8125CD"}	2026-11-29 04:44:34.965598+03
+5b79cc4e-7b7e-4a4e-bf6f-f1bff69467ac	ff0058eb-ad60-4596-bbce-28ed74b1bd32	payment_confirmed	payment_attempt	fce1b84e-bd4e-4248-a333-6332e0622aea	{"to": "succeeded", "from": "awaiting_payment", "orderId": "8fa1da9f-b5d1-45c9-abe9-dce33b9d37da"}	2026-11-29 04:44:35.024956+03
+17422e18-889d-4395-acc6-9d3f23afe47e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	webhook_saved	webhook	17e8e86f-6fc8-46e8-b269-7be6c19cbcb8	{"name": "Test 912A1BF1"}	2026-11-29 04:44:35.173711+03
+66052c06-211e-4137-8da5-bdf82264e747	ff0058eb-ad60-4596-bbce-28ed74b1bd32	job_queued	job	3cc13264-fdf2-4119-8aff-8ed9dcb492d7	{"kind": "test.event_912a1bf1"}	2026-11-29 04:44:35.194731+03
+b5bc5498-3a7a-4136-9ede-dcbaacda9137	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_created	product_knowledge_entry	a9cc61ad-450b-4b44-b98e-3132d8d719dc	{"code": "TEST_KNOWLEDGE_912A1BF1"}	2026-11-29 04:44:35.249424+03
+7f6775b1-ab41-4493-8fdb-c5f5295bf3a1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_updated	product_knowledge_entry	a9cc61ad-450b-4b44-b98e-3132d8d719dc	{"fields": ["confidence"]}	2026-11-29 04:44:35.271661+03
+63e7d64a-9b3d-4ce4-92eb-5b86c58c2472	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_smart	product	cfee74b0-88f9-4db5-8b68-61d9045b2699	{"sku": "ENR-912A1BF1", "images": 0, "profileCode": "PPE"}	2026-11-29 04:44:35.315126+03
+f0a2ab1f-6c6b-4835-993d-19e7fda9396f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_updated	product	cfee74b0-88f9-4db5-8b68-61d9045b2699	{"code": "TEST_PROP"}	2026-11-29 04:44:35.418989+03
+104307ee-0bd6-4d18-8d49-f15f6c184077	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_deleted	product	cfee74b0-88f9-4db5-8b68-61d9045b2699	{"code": "TEST_PROP"}	2026-11-29 04:44:35.43677+03
+23f5f7b3-2657-46cf-afd3-7aa53eaf562f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	97a1cb57-3e1c-4d52-b8dd-4c6266b8d83b	{"sku": "RX-912A1BF1", "images": 0, "profileCode": null}	2026-11-29 04:44:35.499707+03
+1baacc6e-1c7c-488a-b8c4-1945e568e244	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	7ee4db4f-11c9-4682-829f-b026b851a301	{"docType": "leaflet", "version": "1", "productId": "97a1cb57-3e1c-4d52-b8dd-4c6266b8d83b"}	2026-11-29 04:44:35.648047+03
+227a7b02-789e-46f3-8a47-8a3abe85af66	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	7ee4db4f-11c9-4682-829f-b026b851a301	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:44:35.674531+03
+e7166739-4999-4d74-b33f-657508e0811b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_requested	dispense_authorization	72487bab-5d49-484d-9ee9-35949f7c6bcb	{"productId": "97a1cb57-3e1c-4d52-b8dd-4c6266b8d83b"}	2026-11-29 04:44:35.810549+03
+1197b05c-4827-4b05-a43c-dd0a4250d272	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_decided	dispense_authorization	72487bab-5d49-484d-9ee9-35949f7c6bcb	{"decision": "approved"}	2026-11-29 04:44:35.831908+03
+ef109f53-c364-4b4b-9051-5b701b086ad6	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	6e037703-06c5-4345-adbe-9ab79d340a28	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:44:35.851354+03
+bebf3773-e845-4b79-b44a-ea472d27d29a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion	batch	99827c5f-47b4-47c8-b9a9-1822f5f9f186	{"reason": "اختبار انحراف حراري", "minTemperature": 12}	2026-11-29 04:44:35.896288+03
+90cb3d01-366a-433a-8874-53761794760c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion_resolved	batch	99827c5f-47b4-47c8-b9a9-1822f5f9f186	{"decision": "مقبول بعد مراجعة الاختبار"}	2026-11-29 04:44:35.92497+03
+06da8a5a-0293-490b-b4de-46e9c0cfdd61	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	6b8ace1e-50a6-436c-9b86-f522d804fc2d	{"sku": "CONTENT-912A1BF1", "images": 0, "profileCode": null}	2026-11-29 04:44:35.965033+03
+d9b09c7a-69b8-48ab-bfec-5ae6de0279ad	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	fce33e08-47bd-4ba1-a9f0-e0741a4f28a1	{"productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d", "moduleType": "rich_text"}	2026-11-29 04:44:36.002881+03
+fad6f0bd-4070-47b5-a4c2-a41c4677d70a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	fce33e08-47bd-4ba1-a9f0-e0741a4f28a1	{"version": 1, "productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d"}	2026-11-29 04:44:36.054878+03
+9b23a408-069b-4121-85a8-c3db25537ee0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	fce33e08-47bd-4ba1-a9f0-e0741a4f28a1	{"fields": ["config"]}	2026-11-29 04:44:36.101493+03
+82577243-3542-471f-91c9-fc84f73cff45	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_preview_issued	product_content_module	fce33e08-47bd-4ba1-a9f0-e0741a4f28a1	{"productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d"}	2026-11-29 04:44:36.141793+03
+68377bad-faf6-4895-bc10-45cc1e1484ae	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	9b259255-56f1-46f9-8502-401c64e5db94	{"productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d", "moduleType": "safety"}	2026-11-29 04:44:36.168985+03
+f4afa77e-108d-4436-93c6-bdbb8411f28f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	fce33e08-47bd-4ba1-a9f0-e0741a4f28a1	{"version": 2, "productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d"}	2026-11-29 04:44:36.214494+03
+0d4393db-f765-4dba-b904-ae158a52cde0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	b7c1b653-ef18-406b-974d-d56d0bf91623	{"productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d", "moduleType": "video"}	2026-11-29 04:44:36.305798+03
+c7822765-6ab2-41f0-ba2c-5845c80d0326	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	b7c1b653-ef18-406b-974d-d56d0bf91623	{"version": 1, "productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d"}	2026-11-29 04:44:36.333128+03
+f4acabcc-185d-4ba5-861f-cb488982c663	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	5368821b-c10c-4510-84fa-3d2a4d5af8b2	{"docType": "ifu", "version": "1", "productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d"}	2026-11-29 04:44:36.350483+03
+fc2a3fb9-9f74-4e93-b393-cfceb67fc428	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	5368821b-c10c-4510-84fa-3d2a4d5af8b2	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:44:36.369114+03
+b4e75889-f3da-4f65-9499-7ffaab73e47d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	7121dfb7-5846-47de-89d1-aa2fb81ca25f	{"productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d", "moduleType": "guide"}	2026-11-29 04:44:36.394798+03
+9d096f79-7f88-42dd-b716-81424b342cbc	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	7121dfb7-5846-47de-89d1-aa2fb81ca25f	{"version": 1, "productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d"}	2026-11-29 04:44:36.422903+03
+1e2993e3-9bda-4f18-9c98-37de18d2c803	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	e0efcc0f-6ad0-4b2e-a1ee-d3a1dc937154	{"code": "CONTENTEN_912A1BF1"}	2026-11-29 04:44:36.457591+03
+5fd3fc47-2d68-443a-b144-08b4e8e14e49	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	db3e2e25-5052-4972-a003-0560df607ac2	{"productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d", "moduleType": "rich_text"}	2026-11-29 04:44:36.482578+03
+3c8c723f-4e1a-41bf-a502-c48eb1b604a2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	db3e2e25-5052-4972-a003-0560df607ac2	{"version": 1, "productId": "6b8ace1e-50a6-436c-9b86-f522d804fc2d"}	2026-11-29 04:44:36.510434+03
+8869fd1d-d82b-4ed9-abd9-234c1080128f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:45:51.965865+03
+c265feb1-bd7e-4455-ac1f-5d2fcb7d8273	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:04.568599+03
+82ca015d-67ef-44c2-97e9-e71f867fec97	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:04.829863+03
+6d448343-82ba-449a-a847-c8a6da55be20	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:04.990673+03
+b4a5ef74-a3b2-49a8-8c85-f12f9ff46795	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:05.147721+03
+9f74e7df-e5bb-40c4-9a88-0e0287941c37	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:05.303895+03
+b814e3c1-fac4-4ede-92d0-a253cb0fb67d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:05.470375+03
+dadbc008-69fa-4fac-bf7a-cccb8037e970	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:05.633376+03
+e47415a7-751d-4af3-93b2-63843da936ff	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:05.791476+03
+c3e05a60-b87c-4d6c-9ab0-db1848f308b1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:46:05.950562+03
+4be08f86-fc9d-45ea-bd9f-5613b19b1cc0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:31.93703+03
+818e6793-3e6b-45cf-be23-4fbe983850a0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:32.211615+03
+394380c5-4fd5-4823-b1ec-6a1019a599df	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:32.37018+03
+a4d38270-4832-4d8d-8feb-2ef45282a278	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:32.526751+03
+610a6efa-bee7-438d-8b49-3df9ae6e2e65	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:32.695372+03
+c33338de-8b55-4365-bb85-2be24aa25d9d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:32.84963+03
+72a82ddd-7877-4dc5-b342-df911b55b104	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:33.005446+03
+352b9055-47d6-4ba3-853a-3bc5d47d63d0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:33.160988+03
+dfdf63bc-ed98-4ed9-acaf-4f7648c8914f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:33.321546+03
+e78c31c8-dc7c-47c4-84e1-cfae06940332	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:33.479042+03
+62051137-b59f-4c38-aa4a-490f588519f3	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:33.633885+03
+a8eff159-696f-4658-b29c-886a13761744	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:33.78851+03
+9969e7ca-ae5b-49b8-853a-d44ff5e258c1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:47.270505+03
+1934045f-d83e-4b94-a147-4ce05e42d53b	16050f8c-fb13-4f80-ba7d-46fd09991982	login_success	user	16050f8c-fb13-4f80-ba7d-46fd09991982	{}	2026-11-29 04:48:47.415382+03
+e2853a48-c47d-456d-b84d-942afdd58b84	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	18603711-4a6d-4a53-b213-cb5186029c19	{"code": "TESTPAGE_53C9EAC5"}	2026-11-29 04:48:47.471284+03
+442282c9-627d-456f-8cde-444ee17b3fd2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	80616b3f-9502-42c8-aa46-7402775c885d	{"code": "HERO_53C9EAC5", "pageId": "18603711-4a6d-4a53-b213-cb5186029c19"}	2026-11-29 04:48:47.523732+03
+9d6de752-e5ee-459d-a985-bbe276b3bcea	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:48:47.548473+03
+343b0c6f-a0f0-4929-b4b2-79a19dfce4de	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	18603711-4a6d-4a53-b213-cb5186029c19	{"version": 1}	2026-11-29 04:48:47.920236+03
+04d278d2-2abc-43b6-a113-90f6b6439ba1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:48:48.097545+03
+b4a278d2-2524-4909-9b58-e05ac1687704	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	92606b16-5dc7-44ba-88be-9f4c63034ca0	{"code": "TESTEN_53C9EAC5"}	2026-11-29 04:48:48.266924+03
+686e7e1d-7bfa-4731-8e83-a4d9c9aed8aa	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	6ef07935-1623-4c78-ac80-073f7428f14d	{"code": "I18N_53C9EAC5"}	2026-11-29 04:48:48.291435+03
+a97330df-8bf6-4061-babd-bb292f1d6588	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	c21883b0-3363-40b0-a242-c933d9ea11c6	{"code": "HERO_I18N_53C9EAC5", "pageId": "6ef07935-1623-4c78-ac80-073f7428f14d"}	2026-11-29 04:48:48.320331+03
+395cebdd-81d5-4dad-9c04-0662c90f8a8c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	6ef07935-1623-4c78-ac80-073f7428f14d	{"version": 1}	2026-11-29 04:48:48.346044+03
+b69f38b4-d323-4815-94be-f5f90eb3b70d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	be16f2a9-b00e-41c0-b44b-086eec0c9b0f	{"code": "TEST53C9EAC5"}	2026-11-29 04:48:55.858615+03
+1096ee1b-972f-4258-b20e-b4ffbf312f32	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	1aa68c8f-0ff7-40a4-b3de-6fc6b3135e8c	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:48:59.332238+03
+0ace7a11-07d0-4c97-a626-026c06123bed	16050f8c-fb13-4f80-ba7d-46fd09991982	review_submitted	product_review	c9ec3a99-08d2-4d23-96bb-e83fc1f8cada	{"rating": 4, "verified": false, "productId": "8ed0d364-1a07-4fab-8fc9-f07af9b3932b", "channelCode": "WEB"}	2026-11-29 04:48:59.461472+03
+8af599ce-ae72-41bf-9d71-dc5711e4cbc5	ff0058eb-ad60-4596-bbce-28ed74b1bd32	review_moderated	product_review	c9ec3a99-08d2-4d23-96bb-e83fc1f8cada	{"to": "published", "from": "pending"}	2026-11-29 04:48:59.53648+03
+23db10db-55d8-4f0c-96bf-073aa58936ff	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	989e9426-c3b6-4996-9076-c5ce89bdd0e2	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:49:03.273435+03
+385a4858-dda9-4c7f-b738-be1a23cd8073	16050f8c-fb13-4f80-ba7d-46fd09991982	payment_started	payment_attempt	d7ac23aa-6c5a-4478-848c-143447819517	{"amount": 100, "orderId": "989e9426-c3b6-4996-9076-c5ce89bdd0e2", "provider": "bank_transfer", "reference": "MTN-SO-1795916943273-9BFB731D-54BC15"}	2026-11-29 04:49:03.300275+03
+2925c076-9128-43c7-985b-3a0cfb7cf2ba	ff0058eb-ad60-4596-bbce-28ed74b1bd32	payment_confirmed	payment_attempt	d7ac23aa-6c5a-4478-848c-143447819517	{"to": "succeeded", "from": "awaiting_payment", "orderId": "989e9426-c3b6-4996-9076-c5ce89bdd0e2"}	2026-11-29 04:49:03.376563+03
+97696930-d5e1-416a-8ba2-aff4409b448d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	webhook_saved	webhook	f6d7e172-c0e2-4e17-8527-ff56247de649	{"name": "Test 53C9EAC5"}	2026-11-29 04:49:03.53074+03
+a092f40f-a17b-48e3-959b-400ae8a4c5aa	ff0058eb-ad60-4596-bbce-28ed74b1bd32	job_queued	job	4d3c1cdb-299f-4a5d-bc6c-e239fa7cd85f	{"kind": "test.event_53c9eac5"}	2026-11-29 04:49:03.552133+03
+86c9d51e-bb4e-4ef0-9c8e-8f6934b15473	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_created	product_knowledge_entry	d5c20856-0d3e-40d2-a2f0-a20a3137f557	{"code": "TEST_KNOWLEDGE_53C9EAC5"}	2026-11-29 04:49:03.612546+03
+2872c826-44b6-41eb-9dd9-7acb74f838f9	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_updated	product_knowledge_entry	d5c20856-0d3e-40d2-a2f0-a20a3137f557	{"fields": ["confidence"]}	2026-11-29 04:49:03.636847+03
+89754d12-ce19-450e-ae83-ee3ff01ee567	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_smart	product	fdbd25c3-5ce4-48b3-bea4-75fbe6ed6099	{"sku": "ENR-53C9EAC5", "images": 0, "profileCode": "PPE"}	2026-11-29 04:49:03.689712+03
+bac20798-bfbc-4608-b134-b38d8852fbc8	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_updated	product	fdbd25c3-5ce4-48b3-bea4-75fbe6ed6099	{"code": "TEST_PROP"}	2026-11-29 04:49:03.806033+03
+9ace314c-9e7e-4d1a-b4cb-12005ac8b222	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_deleted	product	fdbd25c3-5ce4-48b3-bea4-75fbe6ed6099	{"code": "TEST_PROP"}	2026-11-29 04:49:03.824156+03
+a639d220-e402-4938-9efe-9e5508d02c16	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	a9b4303a-e468-42c3-81c8-e1b501ca95ca	{}	2026-11-29 04:49:05.462095+03
+c7699c94-c0f6-4928-99b0-9cfa530890bc	16050f8c-fb13-4f80-ba7d-46fd09991982	login_success	user	16050f8c-fb13-4f80-ba7d-46fd09991982	{}	2026-11-29 04:49:16.088902+03
+dbbd09fb-8ef7-4662-a1ef-074f592e4b31	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	380a1af0-184f-4b8b-b3df-db34ef8e1b15	{"code": "TESTPAGE_C29536C1"}	2026-11-29 04:49:16.103004+03
+fa365600-6289-41c8-bb3b-df83bb548759	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	55b21803-1a50-4c7f-9136-9f97cc2dd08d	{"code": "HERO_C29536C1", "pageId": "380a1af0-184f-4b8b-b3df-db34ef8e1b15"}	2026-11-29 04:49:16.121783+03
+ef063816-3f45-433a-9a8f-df338986cdc5	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	c6a5e7d2-f98c-438c-93ee-9f54905849d3	{"sku": "RX-53C9EAC5", "images": 0, "profileCode": null}	2026-11-29 04:49:03.898265+03
+9e8f8ee8-a40e-4a9a-9c42-e45a38ce7d83	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	68ec3f3a-aa79-4f85-91f0-829945b53b77	{"docType": "leaflet", "version": "1", "productId": "c6a5e7d2-f98c-438c-93ee-9f54905849d3"}	2026-11-29 04:49:04.050805+03
+0842a636-0df3-4988-8c0b-1f990d5a79cb	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	68ec3f3a-aa79-4f85-91f0-829945b53b77	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:49:04.077069+03
+10e1f993-26ed-428e-828f-e6d999e505b3	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_requested	dispense_authorization	dbeacae6-2bb2-451b-962d-5402d372ea50	{"productId": "c6a5e7d2-f98c-438c-93ee-9f54905849d3"}	2026-11-29 04:49:04.209318+03
+17641c9f-fc56-464a-b0d2-94f0f10cbc06	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_decided	dispense_authorization	dbeacae6-2bb2-451b-962d-5402d372ea50	{"decision": "approved"}	2026-11-29 04:49:04.229371+03
+06d6f586-54f2-4819-a647-2dd3ee90d9c9	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	1234474f-315b-4b36-8e6f-5776ad3730a2	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:49:04.24702+03
+2d73dec9-b08e-4355-95e1-1f0898a824ae	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion	batch	e0c5ac63-4d95-4758-9ab9-950d6917701d	{"reason": "اختبار انحراف حراري", "minTemperature": 12}	2026-11-29 04:49:04.28694+03
+e0f47507-efdb-448d-b70a-c27b1473da0b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion_resolved	batch	e0c5ac63-4d95-4758-9ab9-950d6917701d	{"decision": "مقبول بعد مراجعة الاختبار"}	2026-11-29 04:49:04.315045+03
+9a58ec46-d246-4a48-af31-7fe091781551	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	e266261f-2281-4add-aebe-a751427e7a57	{"sku": "CONTENT-53C9EAC5", "images": 0, "profileCode": null}	2026-11-29 04:49:04.350847+03
+90512683-b0c0-4dcd-b971-5ce117127d5a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	ca002a13-ee4f-43fb-8cd2-1a68458ada83	{"productId": "e266261f-2281-4add-aebe-a751427e7a57", "moduleType": "rich_text"}	2026-11-29 04:49:04.388118+03
+7e8debfa-ef23-414a-bbcc-3258f5f71d13	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	ca002a13-ee4f-43fb-8cd2-1a68458ada83	{"version": 1, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:04.437715+03
+804ac081-52f5-484f-9ef6-76e396f6392b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	ca002a13-ee4f-43fb-8cd2-1a68458ada83	{"fields": ["config"]}	2026-11-29 04:49:04.483104+03
+c70f92e2-269a-438f-8150-a58d5df6e285	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_preview_issued	product_content_module	ca002a13-ee4f-43fb-8cd2-1a68458ada83	{"productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:04.522808+03
+94f85b79-b6b4-44a4-965d-95d3d8f04040	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	47f7a76e-c0ec-49d2-9b14-0417d2253781	{"productId": "e266261f-2281-4add-aebe-a751427e7a57", "moduleType": "safety"}	2026-11-29 04:49:04.545959+03
+198ee132-29d7-47d3-88bd-8c2b7e1714b6	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	ca002a13-ee4f-43fb-8cd2-1a68458ada83	{"version": 2, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:04.592062+03
+046ca878-a431-4726-989b-ff81c255d54d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	8a664f77-1974-4d9a-9664-a13e388f8364	{"productId": "e266261f-2281-4add-aebe-a751427e7a57", "moduleType": "video"}	2026-11-29 04:49:04.6862+03
+27f3846f-5318-4f0e-bbc3-5b7301e95928	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	8a664f77-1974-4d9a-9664-a13e388f8364	{"version": 1, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:04.714015+03
+9c239923-15c1-420b-92cb-c31c743846ea	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	5600de01-76bf-4224-b94f-adc563e718bd	{"docType": "ifu", "version": "1", "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:04.733144+03
+17ee8a65-474e-460e-ab34-9f89fb819745	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	5600de01-76bf-4224-b94f-adc563e718bd	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:49:04.752207+03
+a1ccadb6-1fa5-40bb-b835-70d57f1b7949	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	ff086a46-005e-4754-8d1b-f3c0c492d1ec	{"productId": "e266261f-2281-4add-aebe-a751427e7a57", "moduleType": "guide"}	2026-11-29 04:49:04.777094+03
+fd2fbc53-052f-460b-a47c-942351b7550c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	ff086a46-005e-4754-8d1b-f3c0c492d1ec	{"version": 1, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:04.805113+03
+f241d209-0db1-42b4-8aaf-07b673cf5acd	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	a9b4303a-e468-42c3-81c8-e1b501ca95ca	{"code": "CONTENTEN_53C9EAC5"}	2026-11-29 04:49:04.839627+03
+ecaefe08-41f2-43b6-b678-f8fc9ae33174	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	92904730-18d1-466d-8e9e-81ef31e34496	{"productId": "e266261f-2281-4add-aebe-a751427e7a57", "moduleType": "rich_text"}	2026-11-29 04:49:04.864411+03
+0d75e156-f132-4bc3-a105-cb9dc63cc60e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	92904730-18d1-466d-8e9e-81ef31e34496	{"version": 1, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:04.892441+03
+8e52c095-93ec-4e80-a008-b5992b133b0e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	d33cecaf-0c90-46eb-88b1-7a90ff94db54	{"productId": "e266261f-2281-4add-aebe-a751427e7a57", "moduleType": "rich_text"}	2026-11-29 04:49:04.952026+03
+48d4aa5f-f6dd-4b13-99a0-56d76e464470	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	d33cecaf-0c90-46eb-88b1-7a90ff94db54	{"version": 1, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:04.979804+03
+ec82caad-6964-4031-ab30-061c2e77e946	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	d33cecaf-0c90-46eb-88b1-7a90ff94db54	{"fields": ["code", "title", "visible", "sortOrder"]}	2026-11-29 04:49:05.004815+03
+96a8d65f-0cbe-44b8-9f18-4501f64dc5fc	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	d33cecaf-0c90-46eb-88b1-7a90ff94db54	{"version": 2, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:05.0677+03
+48b77bfa-5ef0-417d-a057-7c3fbbeb2155	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	d33cecaf-0c90-46eb-88b1-7a90ff94db54	{"fields": ["visible"]}	2026-11-29 04:49:05.109996+03
+949d21bc-5d8f-415d-b720-5132fe45f2f2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	d33cecaf-0c90-46eb-88b1-7a90ff94db54	{"version": 3, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:05.139199+03
+a0a87b32-2feb-49af-ac8e-cf0c1a85d891	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	d33cecaf-0c90-46eb-88b1-7a90ff94db54	{"fields": ["channelId"]}	2026-11-29 04:49:05.180996+03
+6398a8c2-0024-405a-a3ba-894291824859	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	d33cecaf-0c90-46eb-88b1-7a90ff94db54	{"version": 4, "productId": "e266261f-2281-4add-aebe-a751427e7a57"}	2026-11-29 04:49:05.244629+03
+fc493f23-18aa-4d9a-99d3-de942cf21faf	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:49:15.981039+03
+833e8352-fb4e-4619-98a2-572416457a5d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	380a1af0-184f-4b8b-b3df-db34ef8e1b15	{"version": 1}	2026-11-29 04:49:16.233412+03
+43bdffc7-0385-4ebb-8627-8527bf8bce26	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:49:16.296284+03
+03643b4a-158d-4713-8265-935ffdbba8fe	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	36ed418a-e267-4582-91ef-3680f591d457	{"code": "TESTEN_C29536C1"}	2026-11-29 04:49:16.402752+03
+707f3f07-afce-462b-a5d6-e3d92499f2cf	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	8361685f-a613-40e2-a3cf-ea7feabc6871	{"code": "TESTC29536C1"}	2026-11-29 04:49:23.651329+03
+7475f78a-1108-469c-9043-93df953a64bc	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	6259b8f8-2c8a-4057-97dc-dbb263d9e2d6	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:49:27.203329+03
+6af40da4-b65b-484c-9600-7f53486e8c87	16050f8c-fb13-4f80-ba7d-46fd09991982	review_submitted	product_review	3e376741-f252-4e47-afdb-eca10f63e986	{"rating": 4, "verified": false, "productId": "8ed0d364-1a07-4fab-8fc9-f07af9b3932b", "channelCode": "WEB"}	2026-11-29 04:49:27.328565+03
+53c62d59-744d-4727-b354-c8da79a3201c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	review_moderated	product_review	3e376741-f252-4e47-afdb-eca10f63e986	{"to": "published", "from": "pending"}	2026-11-29 04:49:27.39317+03
+dcfa83d3-32cf-4fe8-adbc-c46be1f364cc	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	6309464c-5767-4a65-a39d-ea472a60313a	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:49:31.022662+03
+9444a8f4-befe-4a84-8355-83bbb7705bc1	16050f8c-fb13-4f80-ba7d-46fd09991982	payment_started	payment_attempt	b0c27f42-de91-49a9-b6c7-9a5cb985af4b	{"amount": 100, "orderId": "6309464c-5767-4a65-a39d-ea472a60313a", "provider": "bank_transfer", "reference": "MTN-SO-1795916971023-9F92B4BD-766EFE"}	2026-11-29 04:49:31.046621+03
+ad276d25-e7c8-4ad2-9a53-61c0e0ff127d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	payment_confirmed	payment_attempt	b0c27f42-de91-49a9-b6c7-9a5cb985af4b	{"to": "succeeded", "from": "awaiting_payment", "orderId": "6309464c-5767-4a65-a39d-ea472a60313a"}	2026-11-29 04:49:31.109208+03
+ec944493-2627-44b6-a23d-5e182d493441	ff0058eb-ad60-4596-bbce-28ed74b1bd32	webhook_saved	webhook	9a3e5f7d-750b-4222-8f18-2cd354459315	{"name": "Test C29536C1"}	2026-11-29 04:49:31.244232+03
+065f9492-15b9-40f1-8fa9-204050639be9	ff0058eb-ad60-4596-bbce-28ed74b1bd32	job_queued	job	433933ad-f788-44ae-926d-e08ae0db192e	{"kind": "test.event_c29536c1"}	2026-11-29 04:49:31.265484+03
+1bd1011c-995a-4749-a6ff-4d2ab7717f93	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_created	product_knowledge_entry	f4d0bbce-0898-4c4e-8d05-8540b1e45a10	{"code": "TEST_KNOWLEDGE_C29536C1"}	2026-11-29 04:49:31.31844+03
+562ce467-b68d-4da4-a355-3b95650d17be	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_updated	product_knowledge_entry	f4d0bbce-0898-4c4e-8d05-8540b1e45a10	{"fields": ["confidence"]}	2026-11-29 04:49:31.339124+03
+715a22e1-5a47-4fd8-99c8-6cdd61104068	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_smart	product	b753dace-5f2a-46ce-b5f7-7244aa38aebd	{"sku": "ENR-C29536C1", "images": 0, "profileCode": "PPE"}	2026-11-29 04:49:31.391739+03
+cfccdcd1-a093-47cb-99d6-f9ff09ee9625	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_updated	product	b753dace-5f2a-46ce-b5f7-7244aa38aebd	{"code": "TEST_PROP"}	2026-11-29 04:49:31.492585+03
+f03aabcc-a99b-4ddf-beb8-2bb2602b457e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_deleted	product	b753dace-5f2a-46ce-b5f7-7244aa38aebd	{"code": "TEST_PROP"}	2026-11-29 04:49:31.50994+03
+0517407e-b0a0-4260-b381-46e535aff5b0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	a1d2a567-daf9-4297-b04b-5c64428c5fe9	{"sku": "RX-C29536C1", "images": 0, "profileCode": null}	2026-11-29 04:49:31.570141+03
+85ca10cd-0fce-4e7d-9060-3b361bc87ab5	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	ee30c8d9-97f6-4fca-9345-b1abb1091d07	{"docType": "leaflet", "version": "1", "productId": "a1d2a567-daf9-4297-b04b-5c64428c5fe9"}	2026-11-29 04:49:31.696617+03
+0f081278-9c49-4d11-ae1b-7f509f999fe9	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	ee30c8d9-97f6-4fca-9345-b1abb1091d07	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:49:31.721063+03
+9981fd50-5fc9-43b6-891a-af9a499812ad	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_requested	dispense_authorization	c737add2-fb87-4e66-b318-6e3c1609d181	{"productId": "a1d2a567-daf9-4297-b04b-5c64428c5fe9"}	2026-11-29 04:49:31.843048+03
+90fe35f3-028d-4a82-82f3-f632a4ffe6fd	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_decided	dispense_authorization	c737add2-fb87-4e66-b318-6e3c1609d181	{"decision": "approved"}	2026-11-29 04:49:31.86335+03
+be8cc3bd-0429-4420-be77-cb2c2da6cb5f	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	1c977911-f621-40b1-977e-549fd3758636	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:49:31.880661+03
+46ad4b3f-7a39-4337-9cd6-6f6e050a529a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion	batch	fa0d628e-e116-4dda-9edb-d76e75637b9b	{"reason": "اختبار انحراف حراري", "minTemperature": 12}	2026-11-29 04:49:31.918628+03
+80177c67-5c75-45bd-b34e-0f4508e57a3f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion_resolved	batch	fa0d628e-e116-4dda-9edb-d76e75637b9b	{"decision": "مقبول بعد مراجعة الاختبار"}	2026-11-29 04:49:31.946178+03
+061d43ee-e126-423c-9827-53c4ede1cf45	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	cfd7ff48-82cd-4099-87fc-726daba2ea32	{"sku": "CONTENT-C29536C1", "images": 0, "profileCode": null}	2026-11-29 04:49:31.981171+03
+d459c784-4934-4ac2-863a-69b680aaf2ba	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	3b269e67-fb8d-4848-81b7-322fb4c4e373	{"productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32", "moduleType": "rich_text"}	2026-11-29 04:49:32.061372+03
+cc6e4a53-8b76-4713-aac2-17c8246b65f5	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	3b269e67-fb8d-4848-81b7-322fb4c4e373	{"version": 1, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.1189+03
+f48d48c1-50f3-42ee-8420-62cc16587dc3	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	3b269e67-fb8d-4848-81b7-322fb4c4e373	{"fields": ["config"]}	2026-11-29 04:49:32.164745+03
+b1edae2a-7c78-4173-8a40-0ab4338b567b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_preview_issued	product_content_module	3b269e67-fb8d-4848-81b7-322fb4c4e373	{"productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.209046+03
+fa25aeca-f0fd-42ce-a774-e028df9d3e84	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	617d16a8-d999-4818-83e7-c9ea0ee9764e	{"productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32", "moduleType": "safety"}	2026-11-29 04:49:32.235242+03
+d78001ad-1c20-427e-8a08-871f7220384d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	3b269e67-fb8d-4848-81b7-322fb4c4e373	{"version": 2, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.282174+03
+fb839ef6-a897-4461-92ee-737ae2ef8065	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	dc17a257-9c53-43f9-ad0d-f5f2dc725901	{"productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32", "moduleType": "video"}	2026-11-29 04:49:32.379075+03
+d37bac7f-b96a-4c5c-9fe9-8b6f51aad10b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	dc17a257-9c53-43f9-ad0d-f5f2dc725901	{"version": 1, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.407955+03
+621d414d-f9a5-4a96-988d-0eb638da7a16	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	11627027-d47c-4dd5-8e22-dc93ee641728	{"docType": "ifu", "version": "1", "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.426337+03
+47448a7a-ae74-426d-ad72-1c99012b424d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	11627027-d47c-4dd5-8e22-dc93ee641728	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:49:32.446831+03
+d20b0124-039a-4f6e-aa1a-8c83101f4b17	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	6f5b7700-f292-4dd9-b667-41f8a1d03b06	{"productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32", "moduleType": "guide"}	2026-11-29 04:49:32.473526+03
+6c16f6b5-8581-4b1b-8cdc-4c8575cb14fe	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	6f5b7700-f292-4dd9-b667-41f8a1d03b06	{"version": 1, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.502522+03
+fde2b3f2-a129-45be-bb28-aac5c5a1189f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	5a4aa9d1-6217-4e0e-8e1f-93b9d1d59bb3	{"code": "CONTENTEN_C29536C1"}	2026-11-29 04:49:32.538755+03
+6ced7d96-c3fd-4aa2-8463-0e309518fe27	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	312d4581-36a9-48b6-89aa-6a83656ae423	{"productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32", "moduleType": "rich_text"}	2026-11-29 04:49:32.565064+03
+0387c853-cc56-4004-802b-978a7bbc9842	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	312d4581-36a9-48b6-89aa-6a83656ae423	{"version": 1, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.594257+03
+f9154ec7-1c2c-4bca-aa34-a6cc32460e66	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	ec7648d1-3cb3-4c0c-b000-ccf0c19ffe3f	{"productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32", "moduleType": "rich_text"}	2026-11-29 04:49:32.65465+03
+3b068097-ad9a-4bbd-8fab-8cca8b1c617e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	ec7648d1-3cb3-4c0c-b000-ccf0c19ffe3f	{"version": 1, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.683819+03
+ff7fc723-7235-4fc2-bdd6-cc9ce87c4f47	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	ec7648d1-3cb3-4c0c-b000-ccf0c19ffe3f	{"fields": ["code", "title", "visible", "sortOrder"]}	2026-11-29 04:49:32.710622+03
+dbaa2b58-eac2-47c3-bc74-43b4b2b7d33e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	5a4aa9d1-6217-4e0e-8e1f-93b9d1d59bb3	{}	2026-11-29 04:49:33.180151+03
+f94893f2-7576-42cb-91bd-9f87fa06bddb	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	ec7648d1-3cb3-4c0c-b000-ccf0c19ffe3f	{"version": 2, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.770794+03
+4d636dca-89c6-44a1-8795-113c32c33f31	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	ec7648d1-3cb3-4c0c-b000-ccf0c19ffe3f	{"fields": ["visible"]}	2026-11-29 04:49:32.81518+03
+f8aef04d-b275-4293-8a09-d8511197c38e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	ec7648d1-3cb3-4c0c-b000-ccf0c19ffe3f	{"version": 3, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.845288+03
+262204d3-7417-4436-907c-461d5ec78ac2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	ec7648d1-3cb3-4c0c-b000-ccf0c19ffe3f	{"fields": ["channelId"]}	2026-11-29 04:49:32.890091+03
+3fedde5d-599d-4176-b909-f26e3ed8f65a	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	ec7648d1-3cb3-4c0c-b000-ccf0c19ffe3f	{"version": 4, "productId": "cfd7ff48-82cd-4099-87fc-726daba2ea32"}	2026-11-29 04:49:32.954509+03
+2d30bf3d-5a20-4306-8f8f-2d20a8507163	16050f8c-fb13-4f80-ba7d-46fd09991982	login_success	user	16050f8c-fb13-4f80-ba7d-46fd09991982	{}	2026-11-29 04:49:44.293656+03
+3b98b456-35d3-4890-9197-a135639cb546	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	b81d2817-f13f-4773-8d70-95647ed4baba	{"code": "TESTPAGE_D3761963"}	2026-11-29 04:49:44.308508+03
+1eb7d205-a46d-4094-99e4-170315c0ebfe	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	b6a0ff74-586c-4e1a-82c7-d8059c57560a	{"code": "HERO_D3761963", "pageId": "b81d2817-f13f-4773-8d70-95647ed4baba"}	2026-11-29 04:49:44.325406+03
+7400fb2c-dce8-4a9c-b96d-3361ed0234a9	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	36ed418a-e267-4582-91ef-3680f591d457	{}	2026-11-29 04:49:33.51711+03
+c664bdb3-5199-471e-a6c2-89bdfd245cf5	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:49:33.537754+03
+4733b58d-49de-4c3d-8554-b57a870c37fd	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:49:44.126144+03
+d31977af-c468-4d33-9820-53c6da80f3c0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:49:44.134933+03
+67eac72e-e553-4087-ad4e-7b8950dbe5fa	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	b81d2817-f13f-4773-8d70-95647ed4baba	{"version": 1}	2026-11-29 04:49:44.434248+03
+40016193-b56a-4ecd-a9c6-912d08531b9f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:49:44.515823+03
+94bfccdc-b753-4cce-b83b-e162b9ffc8cc	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	f5beadd8-b945-452a-8cff-7531d7e90292	{"code": "TESTEN_D3761963"}	2026-11-29 04:49:44.60191+03
+bf3d50fd-768d-4c1f-a75b-f754eeb2c8d7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	c752da6f-e06a-4b3f-91e7-cfb153cf343d	{"code": "I18N_D3761963"}	2026-11-29 04:49:44.61957+03
+87d65e9f-ea1a-4d54-8b12-eb9a6eaea3f2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	b9af2de9-0c30-4437-bcf7-c8724f681965	{"code": "HERO_I18N_D3761963", "pageId": "c752da6f-e06a-4b3f-91e7-cfb153cf343d"}	2026-11-29 04:49:44.64153+03
+ec66826d-666e-4327-a2e6-fa1b8e2b5eb7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	c752da6f-e06a-4b3f-91e7-cfb153cf343d	{"version": 1}	2026-11-29 04:49:44.662485+03
+dccd300c-6a10-4afb-ad39-49f014c40963	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	b4e8a9e8-8f18-49ed-89a9-35ae7008fda5	{"code": "TESTD3761963"}	2026-11-29 04:49:51.783495+03
+0f96217b-ec82-435b-b0c8-2007838e7dab	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	6f85f076-1fe3-4547-9d80-a12e8bc4be03	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:49:55.3049+03
+f904f92a-f25c-4144-ac3b-877c46e6e897	16050f8c-fb13-4f80-ba7d-46fd09991982	review_submitted	product_review	f9422d9a-9847-4e42-8f3a-25f85c915c25	{"rating": 4, "verified": false, "productId": "8ed0d364-1a07-4fab-8fc9-f07af9b3932b", "channelCode": "WEB"}	2026-11-29 04:49:55.418435+03
+6b41536d-742e-4a97-ba14-fe0b6768b058	ff0058eb-ad60-4596-bbce-28ed74b1bd32	review_moderated	product_review	f9422d9a-9847-4e42-8f3a-25f85c915c25	{"to": "published", "from": "pending"}	2026-11-29 04:49:55.458892+03
+2e154a76-d640-482e-b665-78b56060cc5c	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	60547cd0-6c2b-446d-9120-8f6f3755a7ca	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:49:58.95213+03
+1266b1e0-c205-43ac-b445-33dcfd56c459	16050f8c-fb13-4f80-ba7d-46fd09991982	payment_started	payment_attempt	0bd3b8d0-f19c-4e94-a3aa-86e0cfb65fb6	{"amount": 100, "orderId": "60547cd0-6c2b-446d-9120-8f6f3755a7ca", "provider": "bank_transfer", "reference": "MTN-SO-1795916998953-5CD84006-961A9C"}	2026-11-29 04:49:58.975685+03
+d5746901-12d5-4dcc-9905-6410fb27a50f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	payment_confirmed	payment_attempt	0bd3b8d0-f19c-4e94-a3aa-86e0cfb65fb6	{"to": "succeeded", "from": "awaiting_payment", "orderId": "60547cd0-6c2b-446d-9120-8f6f3755a7ca"}	2026-11-29 04:49:59.020552+03
+48097233-df45-4ca5-97f4-6dd5827657a6	ff0058eb-ad60-4596-bbce-28ed74b1bd32	webhook_saved	webhook	773c36b2-5f27-4136-9722-578a0bf90437	{"name": "Test D3761963"}	2026-11-29 04:49:59.166428+03
+27d864a1-214a-4fb4-9d89-b7d26ad9c5f1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	job_queued	job	af4678ec-da0b-4c97-b644-b8a3fbd41a93	{"kind": "test.event_d3761963"}	2026-11-29 04:49:59.18439+03
+c7d2f814-717b-4ce5-b753-bb43f53feb6e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_created	product_knowledge_entry	208ccc13-94dc-4bd0-a36a-64a7310187fa	{"code": "TEST_KNOWLEDGE_D3761963"}	2026-11-29 04:49:59.23111+03
+111bcba8-00f4-486a-9fb2-6d2e6e2397ca	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_updated	product_knowledge_entry	208ccc13-94dc-4bd0-a36a-64a7310187fa	{"fields": ["confidence"]}	2026-11-29 04:49:59.248431+03
+dd256204-cb4b-4fb0-a210-91365bb83adc	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_smart	product	ffb4e9db-6b9e-4a22-b6a8-8303f3f55732	{"sku": "ENR-D3761963", "images": 0, "profileCode": "PPE"}	2026-11-29 04:49:59.295575+03
+355b00bd-3402-4790-998b-cabb5a8ad5e8	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_updated	product	ffb4e9db-6b9e-4a22-b6a8-8303f3f55732	{"code": "TEST_PROP"}	2026-11-29 04:49:59.35875+03
+3975bbe1-0fe5-47c3-a5b0-27bbaefea8bb	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_deleted	product	ffb4e9db-6b9e-4a22-b6a8-8303f3f55732	{"code": "TEST_PROP"}	2026-11-29 04:49:59.373999+03
+d4c73959-4fa5-47c2-b8de-ba550393435b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	28b88f56-e0aa-465b-81bf-5688d0100f18	{"sku": "RX-D3761963", "images": 0, "profileCode": null}	2026-11-29 04:49:59.419977+03
+44953dce-d046-4104-9318-83dd9f9518da	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	fed20f03-49e1-4d22-9441-20335dfb335d	{"docType": "leaflet", "version": "1", "productId": "28b88f56-e0aa-465b-81bf-5688d0100f18"}	2026-11-29 04:49:59.528982+03
+72f722d9-400c-4856-95c5-b661a6acdac1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	fed20f03-49e1-4d22-9441-20335dfb335d	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:49:59.551627+03
+0d2bfb4f-afba-4567-a1a1-55a1f66974d1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_requested	dispense_authorization	1553626e-0b3a-4fd4-84c7-d2f9b7a4defa	{"productId": "28b88f56-e0aa-465b-81bf-5688d0100f18"}	2026-11-29 04:49:59.661235+03
+a364abf8-b876-4836-81ef-79d9e13d1b19	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_decided	dispense_authorization	1553626e-0b3a-4fd4-84c7-d2f9b7a4defa	{"decision": "approved"}	2026-11-29 04:49:59.679725+03
+403ab18b-827d-4f7c-9c5e-6e37ae70f35b	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	6a440f85-3c36-4014-b4e5-636a452389cb	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:49:59.696204+03
+9dfc8026-1ef0-44a1-b8fb-e629cc062291	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion	batch	ef063f9c-6c80-4824-a900-ca02f87a7f62	{"reason": "اختبار انحراف حراري", "minTemperature": 12}	2026-11-29 04:49:59.729849+03
+22090131-5442-4b8d-bcd6-11022d889627	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion_resolved	batch	ef063f9c-6c80-4824-a900-ca02f87a7f62	{"decision": "مقبول بعد مراجعة الاختبار"}	2026-11-29 04:49:59.753962+03
+3e05b46b-4348-43dd-b24d-4cc6bacaafa0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	f01a9946-7a9b-41ca-af2c-369dac591da5	{"sku": "CONTENT-D3761963", "images": 0, "profileCode": null}	2026-11-29 04:49:59.788478+03
+d25c56c4-e3ca-455c-8fd1-46a5c6cce797	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	2ff65c2c-1ee3-4870-9749-bd9cb2bfaaf9	{"productId": "f01a9946-7a9b-41ca-af2c-369dac591da5", "moduleType": "rich_text"}	2026-11-29 04:49:59.820185+03
+412fd088-ab6c-4b4b-acda-0a67ca9665fe	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	2ff65c2c-1ee3-4870-9749-bd9cb2bfaaf9	{"version": 1, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:49:59.869974+03
+d381e2f2-f855-46f4-bbf7-c0ecfcc7b896	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	2ff65c2c-1ee3-4870-9749-bd9cb2bfaaf9	{"fields": ["config"]}	2026-11-29 04:49:59.912721+03
+d660e30c-5949-4644-9153-36bd8de69c1d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_preview_issued	product_content_module	2ff65c2c-1ee3-4870-9749-bd9cb2bfaaf9	{"productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:49:59.951655+03
+1cf87655-d0f5-4d99-88e1-7d31b86b38a7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	d0b83c31-5313-4459-aa98-ba86dc9b76b4	{"productId": "f01a9946-7a9b-41ca-af2c-369dac591da5", "moduleType": "safety"}	2026-11-29 04:49:59.975826+03
+02dcea4d-158b-45ff-86db-1e085b220315	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	2ff65c2c-1ee3-4870-9749-bd9cb2bfaaf9	{"version": 2, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.020915+03
+233d4f66-ef15-4f02-b957-cde6dc417e34	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:50:12.641304+03
+b1ccfae5-9e35-4385-ac46-020dee311984	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	02c2e394-1319-4ea5-b39a-348418f27004	{"productId": "f01a9946-7a9b-41ca-af2c-369dac591da5", "moduleType": "video"}	2026-11-29 04:50:00.118302+03
+f67608f7-3452-4a74-86d1-b15b14f1ef26	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	02c2e394-1319-4ea5-b39a-348418f27004	{"version": 1, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.146618+03
+807bea0d-390e-49bb-b6ab-47f1cff77282	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	e294b890-74d9-4705-be6e-3364a90a4f1e	{"docType": "ifu", "version": "1", "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.163996+03
+4dadbff1-0e9b-4df4-a4d9-18583a2c6264	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	e294b890-74d9-4705-be6e-3364a90a4f1e	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:50:00.183211+03
+03cd50ba-1f07-4baf-b59b-8a3aa4d942fd	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	a086537f-737c-4cd0-ac56-c9d6dff41191	{"productId": "f01a9946-7a9b-41ca-af2c-369dac591da5", "moduleType": "guide"}	2026-11-29 04:50:00.207272+03
+1624048a-ed34-4518-a3cb-a46b595cb1bb	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	a086537f-737c-4cd0-ac56-c9d6dff41191	{"version": 1, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.234599+03
+180d8034-1663-42fc-9655-a9f21b64f052	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	a52a669c-53a5-4531-83ac-4ea069113a06	{"code": "CONTENTEN_D3761963"}	2026-11-29 04:50:00.273029+03
+1a754ca5-11f4-4d0c-b5ee-5b24bc18ce95	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	0735b4a9-8d03-4da3-a93b-04cb23fc7729	{"productId": "f01a9946-7a9b-41ca-af2c-369dac591da5", "moduleType": "rich_text"}	2026-11-29 04:50:00.302655+03
+570e8c74-a28d-4a80-b951-1816660d493b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	0735b4a9-8d03-4da3-a93b-04cb23fc7729	{"version": 1, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.330083+03
+132734ae-da85-4c52-a1a7-4a0673b70167	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	277d0f1b-723c-45ce-8659-88c64c09bbb9	{"productId": "f01a9946-7a9b-41ca-af2c-369dac591da5", "moduleType": "rich_text"}	2026-11-29 04:50:00.389829+03
+43b0efb8-d45f-4275-a299-5e33d5c2ff57	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	277d0f1b-723c-45ce-8659-88c64c09bbb9	{"version": 1, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.417795+03
+d9371275-a6a9-45d5-b8d3-65b8f54a08a2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	277d0f1b-723c-45ce-8659-88c64c09bbb9	{"fields": ["code", "title", "visible", "sortOrder"]}	2026-11-29 04:50:00.442172+03
+74bcdd8e-c11d-4b65-9cbb-8c2ae991385d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	277d0f1b-723c-45ce-8659-88c64c09bbb9	{"version": 2, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.497925+03
+76b7fdba-eb20-4f5c-acc8-8affb17324ad	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	277d0f1b-723c-45ce-8659-88c64c09bbb9	{"fields": ["visible"]}	2026-11-29 04:50:00.539427+03
+590ef5d5-f684-473e-b548-ec794c5544b6	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	277d0f1b-723c-45ce-8659-88c64c09bbb9	{"version": 3, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.566672+03
+955891f6-d360-4570-86af-34d21011aa3e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	277d0f1b-723c-45ce-8659-88c64c09bbb9	{"fields": ["channelId"]}	2026-11-29 04:50:00.607639+03
+285370c3-8b50-4b6d-a5f8-2f68cf92177c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	277d0f1b-723c-45ce-8659-88c64c09bbb9	{"version": 4, "productId": "f01a9946-7a9b-41ca-af2c-369dac591da5"}	2026-11-29 04:50:00.668598+03
+b33defa5-b3e0-4acb-8877-9b923c494c78	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	a52a669c-53a5-4531-83ac-4ea069113a06	{}	2026-11-29 04:50:00.880257+03
+738ce15d-97bf-4d04-b15e-5715a06a456c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	f5beadd8-b945-452a-8cff-7531d7e90292	{}	2026-11-29 04:50:01.312258+03
+8b3e00b0-7311-40b7-a4ce-03cee1358782	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:50:01.333081+03
+236bd9db-8d1e-496c-82be-aaafed26555d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:50:12.228029+03
+64a10a41-68a7-474c-8d1d-b2e87e2847cf	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 04:50:12.228268+03
+6e4e7aa4-4e16-4dd2-a8fd-99f770ec5c0c	16050f8c-fb13-4f80-ba7d-46fd09991982	login_success	user	16050f8c-fb13-4f80-ba7d-46fd09991982	{}	2026-11-29 04:50:12.45315+03
+6c2f32d0-948c-4667-ab1e-38c96a80d13c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	1b3d20e7-6cdb-446f-a90f-339ae8bf0756	{"code": "TESTPAGE_234DDECD"}	2026-11-29 04:50:12.467152+03
+589c4c9d-61a4-4318-a130-5ab5823366c1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	d8b6c3b3-634a-45ca-a800-bc38237d4eea	{"code": "HERO_234DDECD", "pageId": "1b3d20e7-6cdb-446f-a90f-339ae8bf0756"}	2026-11-29 04:50:12.484115+03
+cde5828f-90e5-4537-bf15-2b7c2a119f44	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	1b3d20e7-6cdb-446f-a90f-339ae8bf0756	{"version": 1}	2026-11-29 04:50:12.587986+03
+212657d2-5661-4030-8044-3565bad9dfd9	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	714ae827-6da8-425e-91ca-510ef7da1aee	{"code": "TESTEN_234DDECD"}	2026-11-29 04:50:12.703793+03
+eda6526b-3af3-4625-9073-8bf80d0e387f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_saved	page	885ac2ab-a8b3-48a9-941a-a48d1ad6dd04	{"code": "I18N_234DDECD"}	2026-11-29 04:50:12.713825+03
+c13d049c-ba6b-4e25-b461-8db1507794c8	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_block_saved	page_block	b6b88880-8ab0-49e6-9925-4cb0a5715833	{"code": "HERO_I18N_234DDECD", "pageId": "885ac2ab-a8b3-48a9-941a-a48d1ad6dd04"}	2026-11-29 04:50:12.727598+03
+50d254e9-c716-43da-b859-c397df4ce894	ff0058eb-ad60-4596-bbce-28ed74b1bd32	page_published	page	885ac2ab-a8b3-48a9-941a-a48d1ad6dd04	{"version": 1}	2026-11-29 04:50:12.74251+03
+e04fbc65-c918-4dd8-b74e-7052a5284d32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	e00d2348-4a6a-49cb-9074-c5b30089dea0	{"code": "TEST234DDECD"}	2026-11-29 04:50:19.798456+03
+7d214b7f-81f4-4a27-8cd0-4334fe2a8bfc	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	0dbbaff4-1571-4d2d-9e23-78bd8dc95472	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:50:23.384788+03
+bc18a847-24c8-44c5-892d-3fcb34085f49	16050f8c-fb13-4f80-ba7d-46fd09991982	review_submitted	product_review	2649a78b-a1ad-4061-b35d-d1ac3f73add5	{"rating": 4, "verified": false, "productId": "8ed0d364-1a07-4fab-8fc9-f07af9b3932b", "channelCode": "WEB"}	2026-11-29 04:50:23.522066+03
+2e984210-9e7e-48bb-b906-e5da12aba79f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	review_moderated	product_review	2649a78b-a1ad-4061-b35d-d1ac3f73add5	{"to": "published", "from": "pending"}	2026-11-29 04:50:23.584955+03
+00b95ccc-1efa-4175-b9ca-2eed06de2c0b	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	2706c10d-bdf4-4088-869f-4ff06d98ab1d	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:50:27.246368+03
+bbed29e5-7948-4c9a-bd3e-b84f67204b16	16050f8c-fb13-4f80-ba7d-46fd09991982	payment_started	payment_attempt	c7de6ef9-3b16-4ddb-b3ba-7ed14d64e7ba	{"amount": 100, "orderId": "2706c10d-bdf4-4088-869f-4ff06d98ab1d", "provider": "bank_transfer", "reference": "MTN-SO-1795917027247-E2C492A5-6B6911"}	2026-11-29 04:50:27.269698+03
+2af71bcd-1a28-4a09-8ec3-abbd6e17462c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	payment_confirmed	payment_attempt	c7de6ef9-3b16-4ddb-b3ba-7ed14d64e7ba	{"to": "succeeded", "from": "awaiting_payment", "orderId": "2706c10d-bdf4-4088-869f-4ff06d98ab1d"}	2026-11-29 04:50:27.329026+03
+66c3f089-d9ea-459a-a8ea-9e7a6b6c147e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	webhook_saved	webhook	cfb85d13-7491-4219-8503-23ecfff79854	{"name": "Test 234DDECD"}	2026-11-29 04:50:27.594411+03
+fe5055ce-b1b2-4d64-8237-2535717bf4d2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	job_queued	job	699f1c19-1dba-4b62-83a1-d49afb28d979	{"kind": "test.event_234ddecd"}	2026-11-29 04:50:27.616083+03
+49dd4585-e3a7-45d5-be87-dbc0df264355	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_created	product_knowledge_entry	f818c2c7-16e3-48ca-b438-e141c0242507	{"code": "TEST_KNOWLEDGE_234DDECD"}	2026-11-29 04:50:27.674765+03
+dd999f23-a6ca-4fe3-95ad-b16abd0a66f7	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_knowledge_updated	product_knowledge_entry	f818c2c7-16e3-48ca-b438-e141c0242507	{"fields": ["confidence"]}	2026-11-29 04:50:27.698225+03
+e6cb0e9a-ae94-4f57-bd33-464c5f1d0fde	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_smart	product	6112e0fa-2732-42ba-86a0-5faa278e10a6	{"sku": "ENR-234DDECD", "images": 0, "profileCode": "PPE"}	2026-11-29 04:50:27.753393+03
+18ea0659-6cb9-41b1-97f0-2ec4894bdb0f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_updated	product	6112e0fa-2732-42ba-86a0-5faa278e10a6	{"code": "TEST_PROP"}	2026-11-29 04:50:27.862119+03
+68087019-ab8e-4be4-bc58-a389dfa19361	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_custom_attribute_deleted	product	6112e0fa-2732-42ba-86a0-5faa278e10a6	{"code": "TEST_PROP"}	2026-11-29 04:50:27.881139+03
+ed27cb7d-09fb-4853-a139-0f795789baac	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	2124f8eb-c742-48aa-a4da-eb63a74ca54d	{"sku": "RX-234DDECD", "images": 0, "profileCode": null}	2026-11-29 04:50:27.933875+03
+debb5acc-d3c4-45ab-a1cd-3f329d3214b2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	362a544f-a2a6-4619-9e1b-66b91456fa2c	{}	2026-11-29 04:50:29.412977+03
+8b2d9de9-c08f-4e9e-a85e-f33f0f4f5102	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_deleted	channel	714ae827-6da8-425e-91ca-510ef7da1aee	{}	2026-11-29 04:50:29.745447+03
+4534afec-82a6-4520-b16a-9393ef3abc3d	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_setting_saved	setting	\N	{"group": "store", "reference": "store_slogan"}	2026-11-29 04:50:29.767198+03
+558f0d07-2837-4ac7-8410-8f219deecc16	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	bfa59b85-64a8-411c-afbe-beef7f3fe6b2	{"docType": "leaflet", "version": "1", "productId": "2124f8eb-c742-48aa-a4da-eb63a74ca54d"}	2026-11-29 04:50:28.023088+03
+626e6532-a2ba-4cb4-ad53-faef03eb0299	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	bfa59b85-64a8-411c-afbe-beef7f3fe6b2	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:50:28.054319+03
+8af27550-17a5-455f-b3da-6dcad969cb16	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_requested	dispense_authorization	3ce0c0c8-a5eb-4ddf-a0b1-a2703fd39392	{"productId": "2124f8eb-c742-48aa-a4da-eb63a74ca54d"}	2026-11-29 04:50:28.140459+03
+c0d609df-f0df-4c2d-bdd5-6cf7052a0f86	ff0058eb-ad60-4596-bbce-28ed74b1bd32	dispense_authorization_decided	dispense_authorization	3ce0c0c8-a5eb-4ddf-a0b1-a2703fd39392	{"decision": "approved"}	2026-11-29 04:50:28.158588+03
+eb0a5076-019e-42bc-8c6e-21fed0fa854e	16050f8c-fb13-4f80-ba7d-46fd09991982	store_order_created	sales_order	124b0de6-851a-460a-9561-cec235e2af95	{"via": "buyer_store", "lineCount": 1}	2026-11-29 04:50:28.175555+03
+98b3e394-2aed-4580-9a76-3a8307f165e8	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion	batch	7f4e3511-e09d-40c2-9e09-280a354c2165	{"reason": "اختبار انحراف حراري", "minTemperature": 12}	2026-11-29 04:50:28.200328+03
+09d77d4b-cd00-49cb-ad06-dd0727a77a0c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	cold_chain_excursion_resolved	batch	7f4e3511-e09d-40c2-9e09-280a354c2165	{"decision": "مقبول بعد مراجعة الاختبار"}	2026-11-29 04:50:28.232754+03
+d6ac0ece-6a6b-4829-837d-8e756da4cc5e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_created_full	product	0419d357-dfcb-4440-b14e-8bdbbdad6a80	{"sku": "CONTENT-234DDECD", "images": 0, "profileCode": null}	2026-11-29 04:50:28.268592+03
+d2856610-b14c-4d04-90a2-c3abbc645120	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	a6fa08b0-87ff-42aa-b8f6-c2d522019f07	{"productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80", "moduleType": "rich_text"}	2026-11-29 04:50:28.305301+03
+1c936c3b-dc5f-4c18-bfce-b752fbb52fe9	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	a6fa08b0-87ff-42aa-b8f6-c2d522019f07	{"version": 1, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.35381+03
+4fed0967-6c15-4fc0-805b-5e859da6e469	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	a6fa08b0-87ff-42aa-b8f6-c2d522019f07	{"fields": ["config"]}	2026-11-29 04:50:28.396856+03
+98d9028f-ea13-40ad-bda2-36df0bdf6365	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_preview_issued	product_content_module	a6fa08b0-87ff-42aa-b8f6-c2d522019f07	{"productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.435601+03
+fa070166-ee35-4c06-bd89-91e7d7e55c74	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	3a9287a7-66e9-45ac-aa17-522b88da8186	{"productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80", "moduleType": "safety"}	2026-11-29 04:50:28.460961+03
+1f5cbd84-e4f1-4d87-b883-7fd577f10f5b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	a6fa08b0-87ff-42aa-b8f6-c2d522019f07	{"version": 2, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.511206+03
+40885f96-b65a-46dc-b964-574433cfeb87	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	acd1ea75-acbc-429f-8a09-c3b44b702a79	{"productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80", "moduleType": "video"}	2026-11-29 04:50:28.604138+03
+8e50184b-7c9b-4509-a2bc-67e2020360c6	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	acd1ea75-acbc-429f-8a09-c3b44b702a79	{"version": 1, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.632106+03
+c0234f98-fa73-45cc-aed9-7431a9f30add	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_uploaded	product_document	dec5020c-a032-4e85-91a3-69cc8e8e59e1	{"docType": "ifu", "version": "1", "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.649687+03
+0fd1291e-ce62-4dc4-a227-16f8980f84a6	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_document_reviewed	product_document	dec5020c-a032-4e85-91a3-69cc8e8e59e1	{"publicVisible": true, "approvalStatus": "approved"}	2026-11-29 04:50:28.66849+03
+d614afaf-93de-450b-a3b4-e545e2fb51a0	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	b42bf43e-4ab3-4633-b265-2e9f437b5d2c	{"productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80", "moduleType": "guide"}	2026-11-29 04:50:28.693688+03
+cb64f998-ee66-4c96-9b54-950d5d4c31a2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	b42bf43e-4ab3-4633-b265-2e9f437b5d2c	{"version": 1, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.722733+03
+05ed44d0-9668-4137-9234-47dd5bdf32a6	ff0058eb-ad60-4596-bbce-28ed74b1bd32	channel_saved	channel	362a544f-a2a6-4619-9e1b-66b91456fa2c	{"code": "CONTENTEN_234DDECD"}	2026-11-29 04:50:28.756814+03
+60a8b204-5406-4dc0-b968-06a4bef43ca1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	895e12b4-78ec-4153-b8dc-4aaacd73571e	{"productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80", "moduleType": "rich_text"}	2026-11-29 04:50:28.781267+03
+bacd64aa-d647-446c-9c8d-09035bf29bcc	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	895e12b4-78ec-4153-b8dc-4aaacd73571e	{"version": 1, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.809191+03
+8149e131-d491-4252-96a8-1c9fdeacbc54	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_created	product_content_module	1ea21d1b-ffca-45b2-ac0f-dc321f7c1cf4	{"productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80", "moduleType": "rich_text"}	2026-11-29 04:50:28.866443+03
+3a048b5e-4e4a-489c-9096-0870c2504b1e	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	1ea21d1b-ffca-45b2-ac0f-dc321f7c1cf4	{"version": 1, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.894547+03
+5cbbe795-f549-485d-a9c2-d9107aea2a2f	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	1ea21d1b-ffca-45b2-ac0f-dc321f7c1cf4	{"fields": ["code", "title", "visible", "sortOrder"]}	2026-11-29 04:50:28.918934+03
+44ae68f8-0092-43e7-a131-caa1abf9f0ee	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	1ea21d1b-ffca-45b2-ac0f-dc321f7c1cf4	{"version": 2, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:28.993876+03
+33629fd0-20ec-4a2e-8548-1b4fb5f56f95	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	1ea21d1b-ffca-45b2-ac0f-dc321f7c1cf4	{"fields": ["visible"]}	2026-11-29 04:50:29.057062+03
+876c2610-e568-46ce-9f69-fcc668757dc1	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	1ea21d1b-ffca-45b2-ac0f-dc321f7c1cf4	{"version": 3, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:29.085107+03
+8b516711-7782-4c47-851e-6339a351eba2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_updated	product_content_module	1ea21d1b-ffca-45b2-ac0f-dc321f7c1cf4	{"fields": ["channelId"]}	2026-11-29 04:50:29.13024+03
+df8e6c41-0ba3-4e75-a9a0-d5a331659e0b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	product_content_published	product_content_module	1ea21d1b-ffca-45b2-ac0f-dc321f7c1cf4	{"version": 4, "productId": "0419d357-dfcb-4440-b14e-8bdbbdad6a80"}	2026-11-29 04:50:29.191783+03
 \.
 
 
@@ -5069,6 +5577,14 @@ bbafb316-c668-4b14-8e51-6a341cdb7bc6	OMRON	Omron	Omron	8360232d-10b3-49ac-acc0-c
 
 
 --
+-- Data for Name: bulk_review_actions; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.bulk_review_actions (id, product_id, field_code, from_status, to_status, reason, performed_by, performed_at) FROM stdin;
+\.
+
+
+--
 -- Data for Name: bundle_items; Type: TABLE DATA; Schema: public; Owner: -
 --
 
@@ -5228,6 +5744,14 @@ afc9390a-d2cc-404a-ab25-ad6566739747	OMRON	Omron	Omron	8360232d-10b3-49ac-acc0-c
 f3301707-8ba9-4a11-94f2-7b715cd0cfdc	ACCUCHEK	Accu-Chek	Accu-Chek	f4a5af7d-607a-43ea-b7d1-8212487d7f3f	\N	\N	\N	\N	\N	\N	\N	t	unverified	\N	\N	\N
 fa989ffe-c47f-49fa-bc4f-64d6fa77c4ec	3M	3M	3M	8b5639fd-f1c8-4468-96c1-0dd1331e653c	\N	\N	\N	\N	\N	\N	\N	t	unverified	\N	\N	\N
 a8ecb5c0-2444-4545-b606-27db72910e6f	LOCAL	محلي غير محدد	Local / unspecified	2aca529a-2a1d-4632-b753-ba521104587b	\N	\N	\N	\N	\N	\N	\N	t	unverified	\N	\N	\N
+\.
+
+
+--
+-- Data for Name: market_signals; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.market_signals (id, product_id, signal_type, source, value, numeric_value, observed_at, notes, created_by, created_at) FROM stdin;
 \.
 
 
@@ -5525,6 +6049,14 @@ COPY public.product_collections (id, code, name, name_en, kind, rules, channel_i
 
 
 --
+-- Data for Name: product_complaint_cases; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.product_complaint_cases (id, product_id, complainant, channel, description, severity, status, reported_by, reported_at, resolved_by, resolved_at, resolution_notes, created_at, updated_at) FROM stdin;
+\.
+
+
+--
 -- Data for Name: product_content_modules; Type: TABLE DATA; Schema: public; Owner: -
 --
 
@@ -5584,6 +6116,13 @@ e92c4447-5bff-4d15-8081-c3c37cc11fa0	\N	قفاز نيتريل 1277C548	PPE	TEST_
 01aa4dd3-316e-40bf-b273-7ea13adf06ec	\N	قفاز نيتريل A8B1B49B	PPE	TEST_KNOWLEDGE_A8B1B49B	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-28 22:34:11.242834+03	2026-11-28 22:34:11.242834+03
 0727ab42-eddb-4cd9-b946-2b1704a94c0d	\N	قفاز نيتريل 949ACBF1	PPE	TEST_KNOWLEDGE_949ACBF1	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-28 22:35:13.606321+03	2026-11-28 22:35:13.606321+03
 b18215ea-792f-4c45-b9a0-f65f1953d6d6	\N	قفاز نيتريل 8828BFE9	PPE	TEST_KNOWLEDGE_8828BFE9	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-28 22:37:40.598054+03	2026-11-28 22:37:40.598054+03
+0b158b3b-894d-4ffd-b452-410848026abc	\N	قفاز نيتريل EA3FC06B	PPE	TEST_KNOWLEDGE_EA3FC06B	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-29 01:55:36.942921+03	2026-11-29 01:55:36.942921+03
+82511e7f-31c1-47c8-b592-34b9987e75e8	\N	قفاز نيتريل C322F15F	PPE	TEST_KNOWLEDGE_C322F15F	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-29 04:43:34.802696+03	2026-11-29 04:43:34.802696+03
+ab2fde49-de05-47d0-872a-7949160b53d4	\N	قفاز نيتريل 912A1BF1	PPE	TEST_KNOWLEDGE_912A1BF1	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-29 04:44:35.315126+03	2026-11-29 04:44:35.315126+03
+df3ad2a1-bffb-4ed4-a8a7-a64dec2e6adc	\N	قفاز نيتريل 53C9EAC5	PPE	TEST_KNOWLEDGE_53C9EAC5	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-29 04:49:03.689712+03	2026-11-29 04:49:03.689712+03
+f3753395-edb0-496d-9f0b-1e40b2704f35	\N	قفاز نيتريل C29536C1	PPE	TEST_KNOWLEDGE_C29536C1	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-29 04:49:31.391739+03	2026-11-29 04:49:31.391739+03
+adccdfbd-5610-4b33-a5c0-462a864c0c84	\N	قفاز نيتريل D3761963	PPE	TEST_KNOWLEDGE_D3761963	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-29 04:49:59.295575+03	2026-11-29 04:49:59.295575+03
+e8d5818e-151a-4c8a-a6f4-12ef90779a34	\N	قفاز نيتريل 234DDECD	PPE	TEST_KNOWLEDGE_234DDECD	{"profileValues": {"TYPE": "0e60e1df-e80f-4332-8555-e9b20912c544", "BASE_UNIT": "0647f0ee-f56b-4700-9d98-ec8d1dbc852c"}, "customAttributes": [{"code": "TEST_PROP", "label": "خاصية اختبار", "value": "ok", "active": true, "source": "enrichment", "valueLabel": "موافق"}]}	accepted	ff0058eb-ad60-4596-bbce-28ed74b1bd32	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-29 04:50:27.753393+03	2026-11-29 04:50:27.753393+03
 \.
 
 
@@ -8280,6 +8819,14 @@ COPY public.product_quantity_prices (id, product_id, tier, min_quantity, unit_pr
 
 
 --
+-- Data for Name: product_recall_cases; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.product_recall_cases (id, product_id, title, reason, severity, status, batch_number, lot_number, affected_quantity, reported_by, reported_at, resolved_by, resolved_at, resolution_notes, created_at, updated_at) FROM stdin;
+\.
+
+
+--
 -- Data for Name: product_relations; Type: TABLE DATA; Schema: public; Owner: -
 --
 
@@ -9682,6 +10229,7 @@ COPY public.schema_migrations (version, applied_at, checksum) FROM stdin;
 029_product_content_snapshot_hardening	2026-11-28 03:16:19.071193+03	af3f379bd2034c08d3a4b99eecdc2a2a7f9abb331851d499796914b6d5d4382a
 030_storefront_navigation_and_facets	2026-11-28 03:51:14.090749+03	64acb13b4bbb5a267cd41131cbcac52777a5881fd595d24af698bd98e7927338
 031_catalog_knowledge_foundation	2026-11-28 22:27:24.265479+03	45960252ed8e54531d85dbc1b0c2770f33eb52d177a47deb6276adc3c0a4f39e
+032_recall_complaint_market_and_bulk_review	2026-11-29 04:42:51.685296+03	a25a601a634f30678f9972d6306e89338e8eb3989c18d591b3a630f7a2175219
 \.
 
 
@@ -10099,6 +10647,10 @@ COPY public.stock_movements (id, warehouse_id, batch_id, type, quantity, referen
 COPY public.store_channels (id, code, name, name_en, kind, active, currency, locale, domain, price_list_id, settings, created_at, updated_at) FROM stdin;
 8ed13876-de82-4b87-abbe-df592a95f840	WEB	متجر الويب	Web Store	web	t	YER	ar	\N	\N	{"showPrices": true, "requireLogin": false}	2026-11-27 04:19:19.852809+03	2026-11-27 04:19:19.852809+03
 1c61e150-420a-47f9-904f-5643a12901a0	B2B	بوابة العملاء	B2B Portal	b2b	t	YER	ar	\N	\N	{"showPrices": true, "requireLogin": true}	2026-11-27 04:19:19.852809+03	2026-11-27 04:19:19.852809+03
+1213faa9-e4d5-40ce-8653-b1a50833bdb1	TESTEN_C322F15F	قناة اختبار إنجليزية	\N	web	t	USD	en	\N	\N	{}	2026-11-29 04:43:17.015511+03	2026-11-29 04:43:17.015511+03
+8567bdda-4108-4edd-9a40-847738a2bee1	CONTENTEN_C322F15F	Content EN C322F15F	\N	web	t	YER	en	\N	\N	{}	2026-11-29 04:43:36.481077+03	2026-11-29 04:43:36.481077+03
+6dacb384-31fd-4df5-9624-378365c4c189	TESTEN_912A1BF1	قناة اختبار إنجليزية	\N	web	t	USD	en	\N	\N	{}	2026-11-29 04:44:20.41505+03	2026-11-29 04:44:20.41505+03
+e0efcc0f-6ad0-4b2e-a1ee-d3a1dc937154	CONTENTEN_912A1BF1	Content EN 912A1BF1	\N	web	t	YER	en	\N	\N	{}	2026-11-29 04:44:36.453144+03	2026-11-29 04:44:36.453144+03
 e3e6dd71-8c14-4454-a0ee-1140244f98f9	TESTEN_D8A363CA	قناة اختبار إنجليزية	\N	web	t	USD	en	\N	\N	{}	2026-11-28 00:05:20.654267+03	2026-11-28 00:05:20.654267+03
 dad38c9d-77c9-43ce-9efa-3d45f43080e5	TESTEN_0B581057	قناة اختبار إنجليزية	\N	web	t	USD	en	\N	\N	{}	2026-11-28 22:29:39.06237+03	2026-11-28 22:29:39.06237+03
 b02e9d73-3dc4-4b30-b137-3e56c92915ca	TESTEN_919B92BA	قناة اختبار إنجليزية	\N	web	t	USD	en	\N	\N	{}	2026-11-28 22:30:13.121919+03	2026-11-28 22:30:13.121919+03
@@ -10374,7 +10926,7 @@ COPY public.webhooks (id, name, url, events, active, secret, created_by, created
 -- Name: storefront_interactions_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
 --
 
-SELECT pg_catalog.setval('public.storefront_interactions_id_seq', 40, true);
+SELECT pg_catalog.setval('public.storefront_interactions_id_seq', 55, true);
 
 
 --
@@ -10586,6 +11138,14 @@ ALTER TABLE ONLY public.brands
 
 
 --
+-- Name: bulk_review_actions bulk_review_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bulk_review_actions
+    ADD CONSTRAINT bulk_review_actions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: bundle_items bundle_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10775,6 +11335,14 @@ ALTER TABLE ONLY public.manufacturers
 
 ALTER TABLE ONLY public.manufacturers
     ADD CONSTRAINT manufacturers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: market_signals market_signals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_signals
+    ADD CONSTRAINT market_signals_pkey PRIMARY KEY (id);
 
 
 --
@@ -11018,6 +11586,14 @@ ALTER TABLE ONLY public.product_collections
 
 
 --
+-- Name: product_complaint_cases product_complaint_cases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_complaint_cases
+    ADD CONSTRAINT product_complaint_cases_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: product_content_modules product_content_modules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11127,6 +11703,14 @@ ALTER TABLE ONLY public.product_profiles
 
 ALTER TABLE ONLY public.product_quantity_prices
     ADD CONSTRAINT product_quantity_prices_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_recall_cases product_recall_cases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_recall_cases
+    ADD CONSTRAINT product_recall_cases_pkey PRIMARY KEY (id);
 
 
 --
@@ -11677,6 +12261,20 @@ CREATE INDEX idx_batches_cold_excursion ON public.batches USING btree (cold_excu
 
 
 --
+-- Name: idx_bulk_review_field; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_bulk_review_field ON public.bulk_review_actions USING btree (field_code, performed_at DESC);
+
+
+--
+-- Name: idx_bulk_review_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_bulk_review_product ON public.bulk_review_actions USING btree (product_id, performed_at DESC);
+
+
+--
 -- Name: idx_bundle_items_bundle; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -11688,6 +12286,20 @@ CREATE INDEX idx_bundle_items_bundle ON public.bundle_items USING btree (bundle_
 --
 
 CREATE INDEX idx_categories_parent ON public.categories USING btree (parent_id);
+
+
+--
+-- Name: idx_complaint_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_complaint_product ON public.product_complaint_cases USING btree (product_id, status);
+
+
+--
+-- Name: idx_complaint_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_complaint_status ON public.product_complaint_cases USING btree (status, severity);
 
 
 --
@@ -11737,6 +12349,20 @@ CREATE INDEX idx_invoice_org_status ON public.invoices USING btree (organization
 --
 
 CREATE INDEX idx_invoices_tenant ON public.invoices USING btree (tenant_id, issued_at DESC);
+
+
+--
+-- Name: idx_market_signal_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_market_signal_product ON public.market_signals USING btree (product_id, signal_type);
+
+
+--
+-- Name: idx_market_signal_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_market_signal_type ON public.market_signals USING btree (signal_type, observed_at DESC);
 
 
 --
@@ -11961,6 +12587,20 @@ CREATE INDEX idx_purchase_line_unit ON public.purchase_order_lines USING btree (
 --
 
 CREATE INDEX idx_quantity_prices_lookup ON public.product_quantity_prices USING btree (product_id, tier, min_quantity, valid_from, valid_to);
+
+
+--
+-- Name: idx_recall_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_recall_product ON public.product_recall_cases USING btree (product_id, status);
+
+
+--
+-- Name: idx_recall_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_recall_status ON public.product_recall_cases USING btree (status, severity);
 
 
 --
@@ -12346,6 +12986,22 @@ ALTER TABLE ONLY public.brands
 
 
 --
+-- Name: bulk_review_actions bulk_review_actions_performed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bulk_review_actions
+    ADD CONSTRAINT bulk_review_actions_performed_by_fkey FOREIGN KEY (performed_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: bulk_review_actions bulk_review_actions_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bulk_review_actions
+    ADD CONSTRAINT bulk_review_actions_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
 -- Name: bundle_items bundle_items_bundle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -12551,6 +13207,22 @@ ALTER TABLE ONLY public.manufacturers
 
 ALTER TABLE ONLY public.manufacturers
     ADD CONSTRAINT manufacturers_license_verified_by_fkey FOREIGN KEY (license_verified_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: market_signals market_signals_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_signals
+    ADD CONSTRAINT market_signals_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: market_signals market_signals_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_signals
+    ADD CONSTRAINT market_signals_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
 
 
 --
@@ -12786,6 +13458,30 @@ ALTER TABLE ONLY public.product_collections
 
 
 --
+-- Name: product_complaint_cases product_complaint_cases_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_complaint_cases
+    ADD CONSTRAINT product_complaint_cases_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_complaint_cases product_complaint_cases_reported_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_complaint_cases
+    ADD CONSTRAINT product_complaint_cases_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: product_complaint_cases product_complaint_cases_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_complaint_cases
+    ADD CONSTRAINT product_complaint_cases_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.app_users(id);
+
+
+--
 -- Name: product_content_modules product_content_modules_channel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -12959,6 +13655,30 @@ ALTER TABLE ONLY public.product_quantity_prices
 
 ALTER TABLE ONLY public.product_quantity_prices
     ADD CONSTRAINT product_quantity_prices_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_recall_cases product_recall_cases_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_recall_cases
+    ADD CONSTRAINT product_recall_cases_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_recall_cases product_recall_cases_reported_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_recall_cases
+    ADD CONSTRAINT product_recall_cases_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: product_recall_cases product_recall_cases_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_recall_cases
+    ADD CONSTRAINT product_recall_cases_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.app_users(id);
 
 
 --
@@ -13735,4 +14455,6 @@ CREATE POLICY vote_access ON public.product_review_votes USING (((voter_id = pub
 --
 -- PostgreSQL database dump complete
 --
+
+\unrestrict BZ597AdPw1yUP2qehHdi2cNeS7Y1grjWcoLDbSMCedQqe0awfMuYyJMKZw8cf7o
 
