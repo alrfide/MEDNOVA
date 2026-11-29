@@ -642,6 +642,38 @@
 .ps-account-address-form{margin-top:6px}
 .ps-co-check{display:flex;align-items:center;gap:8px;font-size:13px;color:#334155}
 
+.ps-support-card{display:grid;gap:16px}
+.ps-support-form{display:grid;grid-template-columns:minmax(150px,220px) 1fr auto;gap:12px;align-items:end;padding:14px;border:1px dashed #cbd5e1;border-radius:14px;background:#f8fafc}
+.ps-support-form .ps-co-field{margin:0}
+.ps-support-form textarea,.ps-support-reply textarea{width:100%;border:1px solid var(--ps-line);border-radius:10px;padding:10px 12px;font:inherit;font-size:13px;background:#fff;color:var(--ps-navy)}
+.ps-support-form select{border:1px solid var(--ps-line);border-radius:10px;padding:10px 12px;font:inherit;font-size:13px;background:#fff;color:var(--ps-navy)}
+.ps-support-empty{margin:0;padding:18px;text-align:center;color:#64748b;font-size:13px;border:1px solid var(--ps-line);border-radius:12px}
+.ps-support-cases{display:grid;gap:12px}
+.ps-support-case{padding:16px;border:1px solid var(--ps-line);border-radius:14px;background:#fff;display:grid;gap:10px}
+.ps-support-case.resolved{border-color:#b7e4d5;background:#fbfffd}
+.ps-support-case.rejected,.ps-support-case.closed{border-color:#f3d1d9;background:#fffafb}
+.ps-support-case-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ps-support-case-head>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ps-support-case-head b{font-size:13px;color:var(--ps-navy)}
+.ps-support-case-head>div>span{font-size:11px;color:#64748b;background:#f1f5f9;border-radius:12px;padding:3px 9px}
+.ps-support-status{font-size:11px;font-weight:800;border-radius:20px;padding:5px 11px;background:#e9f8f6;color:#0b6b68}
+.ps-support-status.in_review{background:#fff4d6;color:#8a5a00}
+.ps-support-status.waiting_customer{background:#eef2ff;color:#4338ca}
+.ps-support-status.resolved{background:#dcfce7;color:#166534}
+.ps-support-status.rejected,.ps-support-status.closed{background:#ffe4e6;color:#9f1239}
+.ps-support-reason{margin:0;font-size:13px;line-height:1.7;color:#334155;white-space:pre-wrap}
+.ps-support-resolution{display:flex;gap:7px;margin:0;padding:10px 12px;border-radius:10px;background:#f0fdf4;color:#166534;font-size:12px;line-height:1.6}
+.ps-support-thread{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+.ps-support-message{padding:10px 12px;border-radius:11px;background:#f8fafc;border-inline-start:3px solid #cbd5e1}
+.ps-support-message.customer{background:#f0f9ff;border-inline-start-color:#0ea5e9}
+.ps-support-message.admin{background:#f0fdfa;border-inline-start-color:#14b8a6}
+.ps-support-message.system{background:#fff7ed;border-inline-start-color:#f97316}
+.ps-support-message b{display:block;font-size:11px;color:#475569;margin-bottom:4px}
+.ps-support-message p{margin:0;font-size:13px;color:#1e293b;line-height:1.6;white-space:pre-wrap}
+.ps-support-message small{display:block;margin-top:5px;color:#94a3b8;font-size:10px}
+.ps-support-reply{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.ps-support-reply textarea{flex:1;min-width:200px}
+
 @media (max-width:980px){
   .ps-co-grid,.ps-order-grid,.ps-account-guest{grid-template-columns:1fr}
   .ps-account-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -650,6 +682,7 @@
   .ps-co-pay-grid{grid-template-columns:1fr}
   .ps-account-order{grid-template-columns:auto 1fr;gap:10px}
   .ps-account-order-total,.ps-account-order-actions{grid-column:1/-1;justify-content:flex-start}
+  .ps-support-form{grid-template-columns:1fr}
 }
 @media (max-width:640px){
   .ps-co-shell{padding:20px 14px 48px}

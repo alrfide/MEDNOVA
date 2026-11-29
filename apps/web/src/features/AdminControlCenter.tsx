@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Copy, CreditCard, Eye, FileText, Image, Layers,
-  LayoutDashboard, ListFilter, Menu, Package, Pencil, Plus, RefreshCw, Save, Search,
+  LayoutDashboard, ListFilter, Menu, MessageSquare, Package, Pencil, Plus, RefreshCw, Save, Search,
   Send, Settings2, ShieldCheck, SlidersHorizontal, Star, Store, Trash2, Webhook, X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
 import ProductContentWorkspace from './ProductContentWorkspace';
+import StoreSupportWorkspace from './StoreSupportWorkspace';
 import './controlCenter.css';
 
 type Notify = (message: string) => void;
@@ -43,6 +44,7 @@ const moduleGroups: { group: string; items: { key: string; label: string; icon: 
     { key: 'collections', label: 'مجموعات العرض', icon: <Layers size={15} /> },
     { key: 'media', label: 'مكتبة الوسائط', icon: <Image size={15} /> },
     { key: 'product-content', label: 'محتوى المنتج المتقدم', icon: <Layers size={15} /> },
+    { key: 'store-support', label: 'خدمة ما بعد البيع', icon: <MessageSquare size={15} /> },
   ] },
   { group: 'البيانات والعرض', items: [
     { key: 'display', label: 'إعدادات العرض', icon: <SlidersHorizontal size={15} /> },
@@ -913,6 +915,7 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
           </tbody></table></div>
         </>}
         {module === 'product-content' && <ProductContentWorkspace notify={notify} />}
+        {module === 'store-support' && <StoreSupportWorkspace notify={notify} />}
         {specs[module] && <CrudPanel key={module} spec={specs[module]} notify={notify} reloadKey={reloadKey} />}
       </div>
     </div>

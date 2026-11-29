@@ -1,8 +1,8 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
   ArrowRight, BadgeCheck, Banknote, Check, ChevronLeft, CircleCheck, CircleX, Clock3,
-  Copy, CreditCard, Loader2, MapPin, Package, Phone, Printer, ReceiptText, ShoppingBag,
-  Truck, User,
+  Copy, CreditCard, Loader2, MapPin, MessageSquare, Package, Phone, Printer, ReceiptText,
+  Send, ShoppingBag, Truck, User,
 } from 'lucide-react';
 import {apiRequest} from '../api/client.mjs';
 
@@ -51,6 +51,19 @@ const paymentStatusLabels: Record<string, [string, string]> = {
   paid: ['مدفوع', 'Paid'],
   refunded: ['مسترجع', 'Refunded'],
 };
+const supportKinds: Record<string, [string, string]> = {
+  return: ['إرجاع', 'Return'],
+  exchange: ['استبدال', 'Exchange'],
+  refund: ['استرداد', 'Refund'],
+};
+const supportStatuses: Record<string, [string, string]> = {
+  open: ['مفتوح', 'Open'],
+  in_review: ['قيد المراجعة', 'In review'],
+  waiting_customer: ['بانتظار ردك', 'Awaiting your reply'],
+  resolved: ['تمت المعالجة', 'Resolved'],
+  rejected: ['مرفوض', 'Rejected'],
+  closed: ['مغلق', 'Closed'],
+};
 
 export default function StoreOrder({locale, currency, orderNo, token, onBack, onOpenAccount}: Props) {
   const t = (ar: string, en: string) => locale === 'en' ? en : ar;
@@ -59,12 +72,25 @@ export default function StoreOrder({locale, currency, orderNo, token, onBack, on
   const [error, setError] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [notice, setNotice] = useState('');
+  const [cases, setCases] = useState<any[]>([]);
+  const [supportForm, setSupportForm] = useState({kind: 'return', reason: ''});
+  const [supportBusy, setSupportBusy] = useState(false);
+  const [supportError, setSupportError] = useState('');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyBusy, setReplyBusy] = useState('');
+
+  const loadCases = () => {
+    const query = token ? `?token=${encodeURIComponent(token)}` : '';
+    apiRequest(`/api/store/orders/${encodeURIComponent(orderNo)}/support${query}`)
+      .then((data: any) => setCases(Array.isArray(data.items) ? data.items : []))
+      .catch(() => setCases([]));
+  };
 
   const load = () => {
     setLoading(true); setError('');
     const query = token ? `?token=${encodeURIComponent(token)}` : '';
     apiRequest(`/api/store/orders/${encodeURIComponent(orderNo)}${query}`)
-      .then((data: any) => setOrder(data.order))
+      .then((data: any) => { setOrder(data.order); loadCases(); })
       .catch((err: any) => setError(err?.status === 404
         ? t('لم نجد هذا الطلب. تحقق من رقم الطلب أو افتح الرابط المرسل مع التأكيد.', 'Order not found. Check the order number or use the confirmation link.')
         : t('تعذر تحميل الطلب حالياً. حاول مرة أخرى.', 'Could not load the order. Please try again.')))
@@ -92,6 +118,39 @@ export default function StoreOrder({locale, currency, orderNo, token, onBack, on
     } catch {
       setNotice(t('تعذر إلغاء الطلب — قد يكون قيد التجهيز بالفعل.', 'Could not cancel — the order may already be processing.'));
     } finally { setCancelling(false); }
+  };
+
+  const createCase = async () => {
+    const reason = supportForm.reason.trim();
+    if (reason.length < 2) return;
+    setSupportBusy(true); setSupportError('');
+    try {
+      await apiRequest(`/api/store/orders/${encodeURIComponent(orderNo)}/support`, {
+        method: 'POST', body: {kind: supportForm.kind, reason, token: token || undefined},
+      });
+      setSupportForm({kind: 'return', reason: ''});
+      setNotice(t('تم إنشاء طلب الخدمة. سيتابع فريق MEDNOVA الحالة هنا.', 'Support request created. MEDNOVA will update its status here.'));
+      loadCases();
+    } catch (err: any) {
+      setSupportError(err?.code === 'SUPPORT_LIMIT_REACHED'
+        ? t('لديك طلبات خدمة نشطة كافية لهذا الطلب.', 'This order already has enough active support requests.')
+        : t('تعذر إنشاء الطلب. حاول مرة أخرى.', 'Could not create the request. Please try again.'));
+    } finally { setSupportBusy(false); }
+  };
+
+  const sendReply = async (caseNo: string) => {
+    const body = (replyDrafts[caseNo] || '').trim();
+    if (!body) return;
+    setReplyBusy(caseNo);
+    try {
+      await apiRequest(`/api/store/support/${encodeURIComponent(caseNo)}/reply`, {
+        method: 'POST', body: {body, token: token || undefined},
+      });
+      setReplyDrafts((current) => ({...current, [caseNo]: ''}));
+      setNotice(t('تم إرسال ردك.', 'Your reply was sent.'));
+      loadCases();
+    } catch { setSupportError(t('تعذر إرسال الرد. حاول مرة أخرى.', 'Could not send your reply. Please try again.')); }
+    finally { setReplyBusy(''); }
   };
 
   const copyLink = async () => {
@@ -208,6 +267,63 @@ export default function StoreOrder({locale, currency, orderNo, token, onBack, on
         </section>}
       </div>
     </div>
+
+    <section className="ps-co-card ps-support-card" aria-label={t('خدمة ما بعد البيع', 'After-sales support')}>
+      <div className="ps-co-card-head"><span className="ps-co-step"><MessageSquare size={16}/></span><div>
+        <h2>{t('خدمة ما بعد البيع', 'After-sales support')}</h2>
+        <p>{t('اطلب إرجاعاً أو استبدالاً أو استرداداً مرتبطاً بهذا الطلب وتابع الردود هنا.', 'Request a return, exchange or refund linked to this order and follow replies here.')}</p>
+      </div></div>
+      <div className="ps-support-form">
+        <label className="ps-co-field"><span>{t('نوع الطلب', 'Request type')}</span>
+          <select value={supportForm.kind} onChange={(event) => setSupportForm((current) => ({...current, kind: event.target.value}))}>
+            {Object.entries(supportKinds).map(([key, pair]) => <option key={key} value={key}>{locale === 'en' ? pair[1] : pair[0]}</option>)}
+          </select></label>
+        <label className="ps-co-field ps-co-wide"><span>{t('وصف الطلب', 'Describe your request')} *</span>
+          <textarea rows={3} maxLength={2000} value={supportForm.reason}
+            onChange={(event) => setSupportForm((current) => ({...current, reason: event.target.value}))}
+            placeholder={t('اشرح المشكلة أو الأصناف المطلوبة…', 'Explain the issue or the items involved…')}/></label>
+        <button type="button" className="ps-co-place ps-co-place-inline" disabled={supportBusy || supportForm.reason.trim().length < 2}
+          onClick={() => void createCase()}>
+          {supportBusy ? <Loader2 className="ps-spin" size={16}/> : <Send size={16}/>}{t('إرسال الطلب', 'Submit request')}
+        </button>
+      </div>
+      {supportError && <p className="ps-co-error" role="alert">{supportError}</p>}
+
+      <div className="ps-support-cases">
+        {cases.length === 0
+          ? <p className="ps-support-empty">{t('لا توجد طلبات خدمة لهذا الطلب بعد.', 'No support requests for this order yet.')}</p>
+          : cases.map((item: any) => {
+            const pair = supportStatuses[item.status] || [item.status, item.status];
+            const kindPair = supportKinds[item.kind] || [item.kind, item.kind];
+            return <article className={'ps-support-case ' + item.status} key={item.caseNo}>
+              <header className="ps-support-case-head">
+                <div><b dir="ltr">{item.caseNo}</b><span>{locale === 'en' ? kindPair[1] : kindPair[0]}</span></div>
+                <span className={'ps-support-status ' + item.status}>{locale === 'en' ? pair[1] : pair[0]}</span>
+              </header>
+              <p className="ps-support-reason">{item.reason}</p>
+              {item.resolutionNote && <p className="ps-support-resolution"><BadgeCheck size={14}/>{item.resolutionNote}</p>}
+              {(item.messages || []).length > 0 && <ol className="ps-support-thread">
+                {item.messages.map((message: any) => <li key={message.id} className={'ps-support-message ' + message.authorRole}>
+                  <b>{message.authorRole === 'customer'
+                    ? t('أنت', 'You')
+                    : message.authorRole === 'admin' ? t('فريق MEDNOVA', 'MEDNOVA team') : t('تحديث الحالة', 'Status update')}</b>
+                  <p>{message.body}</p>
+                  <small>{new Date(message.createdAt).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE', {dateStyle: 'medium', timeStyle: 'short'})}</small>
+                </li>)}
+              </ol>}
+              {item.status !== 'closed' && <div className="ps-support-reply">
+                <textarea rows={2} maxLength={2000} value={replyDrafts[item.caseNo] || ''}
+                  placeholder={t('أضف رداً أو معلومة إضافية…', 'Add a reply or extra detail…')}
+                  onChange={(event) => setReplyDrafts((current) => ({...current, [item.caseNo]: event.target.value}))}/>
+                <button type="button" className="ps-co-ghost" disabled={replyBusy === item.caseNo || !(replyDrafts[item.caseNo] || '').trim()}
+                  onClick={() => void sendReply(item.caseNo)}>
+                  {replyBusy === item.caseNo ? <Loader2 className="ps-spin" size={14}/> : <Send size={14}/>}{t('إرسال الرد', 'Send reply')}
+                </button>
+              </div>}
+            </article>;
+          })}
+      </div>
+    </section>
 
     <div className="ps-order-actions">
       <button type="button" className="ps-co-place ps-co-place-inline" onClick={onBack}><ArrowRight size={16}/>{t('متابعة التسوق', 'Continue shopping')}</button>
