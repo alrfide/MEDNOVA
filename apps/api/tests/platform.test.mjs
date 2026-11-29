@@ -38,8 +38,12 @@ test('MEDNOVA platform hardening: restricted reader is tenant-scoped and metrics
     await t.test('RLS confines a restricted reader to its own tenant rows', async (ctx) => {
       const role = await db.query('SELECT 1 FROM pg_roles WHERE rolname=$1', ['mednova_reader']);
       if (!role.rowCount) return ctx.skip('mednova_reader role is not available in this environment');
+      // Grant exactly the tables this check queries. The committed seed restore
+      // intentionally omits role privileges, so the test must be self-contained
+      // rather than relying on migration 037 having run in this database.
       await db.query(`GRANT SELECT ON store_orders,store_order_lines,store_order_events,store_addresses,
-        storefront_promo_events,store_support_cases,store_support_messages TO mednova_reader`);
+        storefront_promo_events,store_support_cases,store_support_messages,
+        store_delivery_zones,store_coupons TO mednova_reader`);
       const canSwitch = await db.query('SELECT set_config($1,$2,true)', ['role', 'mednova_reader']).catch(() => null);
       if (!canSwitch) return ctx.skip('application role is not a member of mednova_reader');
 

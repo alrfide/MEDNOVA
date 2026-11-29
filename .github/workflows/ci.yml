@@ -1,0 +1,113 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mednova
+          POSTGRES_USER: mednova
+          POSTGRES_PASSWORD: mednova
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mednova -d mednova"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+
+    env:
+      DATABASE_URL: postgres://mednova:mednova@localhost:5432/mednova
+      API_BASE_URL: http://localhost:4100
+      PORT: "4100"
+      JWT_SECRET: ci_only_jwt_secret_0123456789abcdefghijklmnop
+      DB_SSL: "false"
+      DB_POOL_MAX: "10"
+      AUTO_MIGRATE: "true"
+      ALLOW_API_MIGRATIONS: "false"
+      CORS_ORIGIN: http://localhost:5173
+      API_RATE_LIMIT: "100000"
+      AUTH_RATE_LIMIT: "100000"
+      LOG_REQUESTS: "false"
+      # Test-only: the integration suite starts a loopback webhook receiver.
+      # Production must leave this false (SSRF guard in webhookWorker.mjs).
+      WEBHOOK_ALLOW_PRIVATE: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web
+        run: npm run build --workspace apps/web
+
+      - name: Build API
+        run: npm run build --workspace apps/api
+
+      # Live HTTP root tests skip unless MEDNOVA_LIVE_API is set, so this job
+      # stays deterministic and independent of the API started below.
+      - name: Root tests
+        run: node --test tests/*.test.mjs
+
+      - name: Load committed database snapshot
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/mednova-seed.sql
+
+      # Seed restore is intentionally privilege-free, and migrations are already
+      # recorded as applied, so create the restricted reader explicitly. This
+      # lets the RLS subtest run for real instead of skipping on a fresh runner.
+      - name: Provision restricted reader role for the RLS check
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mednova_reader') THEN
+              CREATE ROLE mednova_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+            END IF;
+          END $$;
+          GRANT mednova_reader TO mednova;
+          SQL
+
+      - name: Start API and run API tests
+        run: |
+          node apps/api/dist/index.js > api.log 2>&1 &
+          API_PID=$!
+          trap 'kill "$API_PID" || true' EXIT
+
+          ready=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:4100/health | grep -q '"database":"connected"'; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = "1"
+
+          curl -fsS http://localhost:4100/health
+          npm test --workspace apps/api
+
+          kill "$API_PID"
+          trap - EXIT
+
+      - name: Upload API log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-log
+          path: api.log
