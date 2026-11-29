@@ -376,6 +376,22 @@ CREATE TABLE public.brands (
 
 
 --
+-- Name: bulk_review_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bulk_review_actions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    product_id uuid NOT NULL,
+    field_code text NOT NULL,
+    from_status text,
+    to_status text NOT NULL,
+    reason text,
+    performed_by uuid,
+    performed_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: bundle_items; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -626,6 +642,25 @@ CREATE TABLE public.manufacturers (
     license_verified_at timestamp with time zone,
     license_verified_by uuid,
     CONSTRAINT manufacturers_license_status_check CHECK ((license_status = ANY (ARRAY['unverified'::text, 'verified'::text, 'expired'::text, 'rejected'::text])))
+);
+
+
+--
+-- Name: market_signals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.market_signals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    product_id uuid,
+    signal_type text NOT NULL,
+    source text NOT NULL,
+    value text,
+    numeric_value numeric(14,4),
+    observed_at timestamp with time zone DEFAULT now() NOT NULL,
+    notes text,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT market_signals_signal_type_check CHECK ((signal_type = ANY (ARRAY['price'::text, 'availability'::text, 'demand'::text, 'tender'::text, 'competitor'::text, 'regulation'::text, 'other'::text])))
 );
 
 
@@ -997,6 +1032,31 @@ CREATE TABLE public.product_collections (
 
 
 --
+-- Name: product_complaint_cases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_complaint_cases (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    product_id uuid NOT NULL,
+    complainant text,
+    channel text DEFAULT 'phone'::text NOT NULL,
+    description text NOT NULL,
+    severity text DEFAULT 'medium'::text NOT NULL,
+    status text DEFAULT 'open'::text NOT NULL,
+    reported_by uuid,
+    reported_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_by uuid,
+    resolved_at timestamp with time zone,
+    resolution_notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT product_complaint_cases_channel_check CHECK ((channel = ANY (ARRAY['phone'::text, 'email'::text, 'portal'::text, 'field'::text, 'regulator'::text, 'other'::text]))),
+    CONSTRAINT product_complaint_cases_severity_check CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'critical'::text]))),
+    CONSTRAINT product_complaint_cases_status_check CHECK ((status = ANY (ARRAY['open'::text, 'triaged'::text, 'investigating'::text, 'resolved'::text, 'closed'::text])))
+);
+
+
+--
 -- Name: product_content_modules; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1223,6 +1283,32 @@ CREATE TABLE public.product_quantity_prices (
     CONSTRAINT product_quantity_prices_min_quantity_check CHECK ((min_quantity > (0)::numeric)),
     CONSTRAINT product_quantity_prices_tier_check CHECK ((tier = ANY (ARRAY['wholesale'::text, 'retail'::text, 'customer_specific'::text]))),
     CONSTRAINT product_quantity_prices_unit_price_check CHECK ((unit_price >= (0)::numeric))
+);
+
+
+--
+-- Name: product_recall_cases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_recall_cases (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    product_id uuid NOT NULL,
+    title text NOT NULL,
+    reason text NOT NULL,
+    severity text DEFAULT 'medium'::text NOT NULL,
+    status text DEFAULT 'open'::text NOT NULL,
+    batch_number text,
+    lot_number text,
+    affected_quantity numeric(12,3),
+    reported_by uuid,
+    reported_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_by uuid,
+    resolved_at timestamp with time zone,
+    resolution_notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT product_recall_cases_severity_check CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'critical'::text]))),
+    CONSTRAINT product_recall_cases_status_check CHECK ((status = ANY (ARRAY['open'::text, 'investigating'::text, 'resolved'::text, 'closed'::text])))
 );
 
 
@@ -5118,6 +5204,14 @@ bbafb316-c668-4b14-8e51-6a341cdb7bc6	OMRON	Omron	Omron	8360232d-10b3-49ac-acc0-c
 
 
 --
+-- Data for Name: bulk_review_actions; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.bulk_review_actions (id, product_id, field_code, from_status, to_status, reason, performed_by, performed_at) FROM stdin;
+\.
+
+
+--
 -- Data for Name: bundle_items; Type: TABLE DATA; Schema: public; Owner: -
 --
 
@@ -5277,6 +5371,14 @@ afc9390a-d2cc-404a-ab25-ad6566739747	OMRON	Omron	Omron	8360232d-10b3-49ac-acc0-c
 f3301707-8ba9-4a11-94f2-7b715cd0cfdc	ACCUCHEK	Accu-Chek	Accu-Chek	f4a5af7d-607a-43ea-b7d1-8212487d7f3f	\N	\N	\N	\N	\N	\N	\N	t	unverified	\N	\N	\N
 fa989ffe-c47f-49fa-bc4f-64d6fa77c4ec	3M	3M	3M	8b5639fd-f1c8-4468-96c1-0dd1331e653c	\N	\N	\N	\N	\N	\N	\N	t	unverified	\N	\N	\N
 a8ecb5c0-2444-4545-b606-27db72910e6f	LOCAL	محلي غير محدد	Local / unspecified	2aca529a-2a1d-4632-b753-ba521104587b	\N	\N	\N	\N	\N	\N	\N	t	unverified	\N	\N	\N
+\.
+
+
+--
+-- Data for Name: market_signals; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.market_signals (id, product_id, signal_type, source, value, numeric_value, observed_at, notes, created_by, created_at) FROM stdin;
 \.
 
 
@@ -5573,6 +5675,14 @@ a28d645f-5df2-4ad6-adef-1be3cc56d700	BASE	القائمة الأساسية	YER	\N
 COPY public.product_collections (id, code, name, name_en, kind, rules, channel_id, seo, active, sort_order, created_at, updated_at) FROM stdin;
 2c7f1afe-cfc2-49e6-a8bb-8de33825067b	FEATURED	منتجات مختارة	Featured Products	manual	{"featured": true}	\N	{}	t	0	2026-11-27 04:19:19.852809+03	2026-11-27 04:19:19.852809+03
 702f5ddb-f0a0-4523-96ee-cfdaa920f6af	NEW	وصل حديثاً	New Arrivals	smart	{"days": 30, "order": "created_at"}	\N	{}	t	1	2026-11-27 04:19:19.852809+03	2026-11-27 04:19:19.852809+03
+\.
+
+
+--
+-- Data for Name: product_complaint_cases; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.product_complaint_cases (id, product_id, complainant, channel, description, severity, status, reported_by, reported_at, resolved_by, resolved_at, resolution_notes, created_at, updated_at) FROM stdin;
 \.
 
 
@@ -8332,6 +8442,14 @@ COPY public.product_quantity_prices (id, product_id, tier, min_quantity, unit_pr
 
 
 --
+-- Data for Name: product_recall_cases; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.product_recall_cases (id, product_id, title, reason, severity, status, batch_number, lot_number, affected_quantity, reported_by, reported_at, resolved_by, resolved_at, resolution_notes, created_at, updated_at) FROM stdin;
+\.
+
+
+--
 -- Data for Name: product_relations; Type: TABLE DATA; Schema: public; Owner: -
 --
 
@@ -9762,7 +9880,8 @@ COPY public.schema_migrations (version, applied_at, checksum) FROM stdin;
 029_product_content_snapshot_hardening	2026-11-28 03:16:19.071193+03	af3f379bd2034c08d3a4b99eecdc2a2a7f9abb331851d499796914b6d5d4382a
 030_storefront_navigation_and_facets	2026-11-28 03:51:14.090749+03	64acb13b4bbb5a267cd41131cbcac52777a5881fd595d24af698bd98e7927338
 031_catalog_knowledge_foundation	2026-11-28 22:27:24.265479+03	45960252ed8e54531d85dbc1b0c2770f33eb52d177a47deb6276adc3c0a4f39e
-032_quote_to_delivery	2026-11-29 04:55:52.535173+03	65257305602884f49e92ea9d04f2cea19052fae38a277d7a541d37e55e80a53c
+032_recall_complaint_market_and_bulk_review	2026-11-29 06:01:39.438772+03	c59c53ab346c1f6069c0043d3b76f50dc4af9263a14df87fb4365d8bb92dffd7
+033_quote_to_delivery	2026-11-29 04:55:52.535173+03	65257305602884f49e92ea9d04f2cea19052fae38a277d7a541d37e55e80a53c
 \.
 
 
@@ -10673,6 +10792,14 @@ ALTER TABLE ONLY public.brands
 
 
 --
+-- Name: bulk_review_actions bulk_review_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bulk_review_actions
+    ADD CONSTRAINT bulk_review_actions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: bundle_items bundle_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10862,6 +10989,14 @@ ALTER TABLE ONLY public.manufacturers
 
 ALTER TABLE ONLY public.manufacturers
     ADD CONSTRAINT manufacturers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: market_signals market_signals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_signals
+    ADD CONSTRAINT market_signals_pkey PRIMARY KEY (id);
 
 
 --
@@ -11105,6 +11240,14 @@ ALTER TABLE ONLY public.product_collections
 
 
 --
+-- Name: product_complaint_cases product_complaint_cases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_complaint_cases
+    ADD CONSTRAINT product_complaint_cases_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: product_content_modules product_content_modules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11214,6 +11357,14 @@ ALTER TABLE ONLY public.product_profiles
 
 ALTER TABLE ONLY public.product_quantity_prices
     ADD CONSTRAINT product_quantity_prices_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_recall_cases product_recall_cases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_recall_cases
+    ADD CONSTRAINT product_recall_cases_pkey PRIMARY KEY (id);
 
 
 --
@@ -11788,6 +11939,20 @@ CREATE INDEX idx_batches_cold_excursion ON public.batches USING btree (cold_excu
 
 
 --
+-- Name: idx_bulk_review_field; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_bulk_review_field ON public.bulk_review_actions USING btree (field_code, performed_at DESC);
+
+
+--
+-- Name: idx_bulk_review_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_bulk_review_product ON public.bulk_review_actions USING btree (product_id, performed_at DESC);
+
+
+--
 -- Name: idx_bundle_items_bundle; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -11799,6 +11964,20 @@ CREATE INDEX idx_bundle_items_bundle ON public.bundle_items USING btree (bundle_
 --
 
 CREATE INDEX idx_categories_parent ON public.categories USING btree (parent_id);
+
+
+--
+-- Name: idx_complaint_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_complaint_product ON public.product_complaint_cases USING btree (product_id, status);
+
+
+--
+-- Name: idx_complaint_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_complaint_status ON public.product_complaint_cases USING btree (status, severity);
 
 
 --
@@ -11848,6 +12027,20 @@ CREATE INDEX idx_invoice_org_status ON public.invoices USING btree (organization
 --
 
 CREATE INDEX idx_invoices_tenant ON public.invoices USING btree (tenant_id, issued_at DESC);
+
+
+--
+-- Name: idx_market_signal_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_market_signal_product ON public.market_signals USING btree (product_id, signal_type);
+
+
+--
+-- Name: idx_market_signal_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_market_signal_type ON public.market_signals USING btree (signal_type, observed_at DESC);
 
 
 --
@@ -12093,6 +12286,20 @@ CREATE INDEX idx_quotes_org_time ON public.quote_requests USING btree (organizat
 --
 
 CREATE INDEX idx_quotes_status ON public.quote_requests USING btree (status);
+
+
+--
+-- Name: idx_recall_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_recall_product ON public.product_recall_cases USING btree (product_id, status);
+
+
+--
+-- Name: idx_recall_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_recall_status ON public.product_recall_cases USING btree (status, severity);
 
 
 --
@@ -12478,6 +12685,22 @@ ALTER TABLE ONLY public.brands
 
 
 --
+-- Name: bulk_review_actions bulk_review_actions_performed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bulk_review_actions
+    ADD CONSTRAINT bulk_review_actions_performed_by_fkey FOREIGN KEY (performed_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: bulk_review_actions bulk_review_actions_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bulk_review_actions
+    ADD CONSTRAINT bulk_review_actions_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
 -- Name: bundle_items bundle_items_bundle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -12683,6 +12906,22 @@ ALTER TABLE ONLY public.manufacturers
 
 ALTER TABLE ONLY public.manufacturers
     ADD CONSTRAINT manufacturers_license_verified_by_fkey FOREIGN KEY (license_verified_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: market_signals market_signals_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_signals
+    ADD CONSTRAINT market_signals_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: market_signals market_signals_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.market_signals
+    ADD CONSTRAINT market_signals_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
 
 
 --
@@ -12918,6 +13157,30 @@ ALTER TABLE ONLY public.product_collections
 
 
 --
+-- Name: product_complaint_cases product_complaint_cases_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_complaint_cases
+    ADD CONSTRAINT product_complaint_cases_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_complaint_cases product_complaint_cases_reported_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_complaint_cases
+    ADD CONSTRAINT product_complaint_cases_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: product_complaint_cases product_complaint_cases_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_complaint_cases
+    ADD CONSTRAINT product_complaint_cases_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.app_users(id);
+
+
+--
 -- Name: product_content_modules product_content_modules_channel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -13091,6 +13354,30 @@ ALTER TABLE ONLY public.product_quantity_prices
 
 ALTER TABLE ONLY public.product_quantity_prices
     ADD CONSTRAINT product_quantity_prices_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_recall_cases product_recall_cases_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_recall_cases
+    ADD CONSTRAINT product_recall_cases_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_recall_cases product_recall_cases_reported_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_recall_cases
+    ADD CONSTRAINT product_recall_cases_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES public.app_users(id);
+
+
+--
+-- Name: product_recall_cases product_recall_cases_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_recall_cases
+    ADD CONSTRAINT product_recall_cases_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.app_users(id);
 
 
 --

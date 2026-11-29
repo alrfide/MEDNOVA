@@ -1594,4 +1594,339 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
       res.send('\ufeff' + lines.join('\r\n'));
     } catch { return fail(res, 500, 'EXPORT_FAILED'); }
   });
+  // -------------------------------------------------------------------------
+  // Tranche K — phase 2 of the smart catalog knowledge plan
+  // -------------------------------------------------------------------------
+
+  app.get('/api/db/term-dictionary', ...readAll, async (req, res) => {
+    try {
+      const { q, family, type } = req.query || {};
+      const params = [];
+      const where = ['active = true'];
+      if (q) { params.push(`%${String(q)}%`); where.push(`(term ILIKE $${params.length} OR normalized_term ILIKE $${params.length})`); }
+      if (family) { params.push(String(family)); where.push(`family = $${params.length}`); }
+      if (type) { params.push(String(type)); where.push(`term_type = $${params.length}`); }
+      const rows = (await query(`SELECT * FROM term_dictionary WHERE ${where.join(' AND ')} ORDER BY language, term LIMIT 500`, params)).rows;
+      res.json({ terms: rows, count: rows.length });
+    } catch { return fail(res, 500, 'TERM_DICTIONARY_QUERY_FAILED'); }
+  });
+
+  const termSchema = z.object({
+    term: z.string().trim().min(1).max(200),
+    normalizedTerm: z.string().trim().min(1).max(200).optional(),
+    language: z.enum(['ar', 'en', 'mixed']).optional(),
+    termType: z.enum(['canonical', 'synonym', 'abbreviation', 'ocr_error', 'forbidden']).optional(),
+    family: z.string().max(80).nullable().optional(),
+    confidence: z.number().min(0).max(1).optional(),
+    isForbidden: z.boolean().optional(),
+    notes: z.string().max(500).nullable().optional(),
+    active: z.boolean().optional(),
+  }).strict();
+
+  app.post('/api/db/term-dictionary', ...admin, async (req, res) => {
+    const p = termSchema.safeParse(req.body || {});
+    if (!p.success) return fail(res, 400, 'INVALID_TERM');
+    const b = p.data;
+    try {
+      const r = await query(`INSERT INTO term_dictionary(term,normalized_term,language,term_type,family,confidence,is_forbidden,notes,active,source)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'manual') RETURNING *`,
+        [b.term, b.normalizedTerm || b.term.toLowerCase(), b.language || 'ar', b.termType || 'synonym',
+         b.family ?? null, b.confidence ?? 0.9, b.isForbidden ?? false, b.notes ?? null, b.active ?? true]);
+      await audit(req.user.sub, 'term.create', 'term_dictionary', r.rows[0].id, { term: b.term });
+      res.status(201).json(r.rows[0]);
+    } catch { return fail(res, 400, 'TERM_CREATE_FAILED'); }
+  });
+
+  app.post('/api/db/terms/normalize', ...readAll, async (req, res) => {
+    const text = String(req.body?.text || '').trim();
+    if (!text) return fail(res, 400, 'TEXT_REQUIRED');
+    try {
+      const rows = (await query(`SELECT * FROM term_dictionary WHERE active=true`)).rows;
+      const lowered = text.toLowerCase();
+      const matches = rows.filter((r) => lowered.includes(String(r.term).toLowerCase()) || lowered.includes(String(r.normalized_term).toLowerCase()));
+      const forbidden = matches.filter((r) => r.is_forbidden || r.term_type === 'forbidden');
+      const canonical = matches.filter((r) => r.term_type === 'canonical');
+      res.json({
+        input: text,
+        normalized: text.replace(/\s+/g, ' ').trim(),
+        matches: matches.slice(0, 20),
+        forbidden: forbidden.map((r) => ({ term: r.term, family: r.family, notes: r.notes })),
+        suggestedFamily: canonical[0]?.family || matches[0]?.family || null,
+        suggestedTerm: canonical[0]?.term || matches[0]?.term || null,
+      });
+    } catch { return fail(res, 500, 'TERM_NORMALIZE_FAILED'); }
+  });
+
+  app.post('/api/db/products/suggest-enhanced', ...readAll, async (req, res) => {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return fail(res, 400, 'NAME_REQUIRED');
+    try {
+      const terms = (await query(`SELECT * FROM term_dictionary WHERE active=true`)).rows;
+      const lowered = name.toLowerCase();
+      const matchedTerms = terms.filter((t) => lowered.includes(String(t.term).toLowerCase()));
+      const families = [...new Set(matchedTerms.map((t) => t.family).filter(Boolean))];
+      const forbidden = matchedTerms.filter((t) => t.is_forbidden || t.term_type === 'forbidden');
+      const similar = (await query(`SELECT id,name,sku,profile_id FROM products WHERE active=true AND (name ILIKE $1 OR name_en ILIKE $1) LIMIT 5`, [`%${name.slice(0, 20)}%`])).rows;
+      res.json({
+        name,
+        matchedTerms: matchedTerms.slice(0, 30),
+        families,
+        forbiddenConflations: forbidden.map((t) => ({ term: t.term, family: t.family, notes: t.notes })),
+        similarProducts: similar,
+        hint: families.length ? `Detected families: ${families.join(', ')}` : 'No dictionary match — review manually',
+      });
+    } catch { return fail(res, 500, 'SUGGEST_ENHANCED_FAILED'); }
+  });
+
+  app.post('/api/db/extract-entities', ...readAll, async (req, res) => {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return fail(res, 400, 'NAME_REQUIRED');
+    try {
+      const terms = (await query(`SELECT * FROM term_dictionary WHERE active=true`)).rows;
+      const lowered = name.toLowerCase();
+      const matched = terms.filter((t) => lowered.includes(String(t.term).toLowerCase()));
+      const strengthMatch = name.match(/(\d+(?:[.,]\d+)?)\s*(mg|mcg|g|ml|iu|%|mmol)/i);
+      const formKeywords = ['tablet', 'capsule', 'syrup', 'injection', 'ointment', 'cream', 'drops', 'spray', 'powder', 'solution', 'suspension', 'gel', 'patch', 'inhaler'];
+      const forms = formKeywords.filter((f) => lowered.includes(f));
+      const brands = (await query(`SELECT id, code, name FROM brands`)).rows;
+      const brand = brands.find((b) => lowered.includes(String(b.name).toLowerCase()) || lowered.includes(String(b.code).toLowerCase()));
+      const manufacturers = (await query(`SELECT id, code, name FROM manufacturers`)).rows;
+      const manufacturer = manufacturers.find((m) => lowered.includes(String(m.name).toLowerCase()));
+      const units = (await query(`SELECT id, code, name FROM units`)).rows;
+      const unit = units.find((u) => lowered.includes(String(u.name).toLowerCase()) || lowered.includes(String(u.code).toLowerCase()));
+      res.json({
+        input: name,
+        entities: {
+          brand: brand ? { id: brand.id, name: brand.name } : null,
+          manufacturer: manufacturer ? { id: manufacturer.id, name: manufacturer.name } : null,
+          strength: strengthMatch ? { value: strengthMatch[1], unit: strengthMatch[2] } : null,
+          form: forms[0] || null,
+          unit: unit ? { id: unit.id, name: unit.name } : null,
+          dictionaryTerms: matched.slice(0, 20).map((t) => ({ term: t.term, family: t.family, type: t.term_type })),
+          forbiddenConflations: matched.filter((t) => t.is_forbidden).map((t) => ({ term: t.term, family: t.family, notes: t.notes })),
+        },
+        confidence: matched.length ? Math.min(0.9, 0.3 + matched.length * 0.1) : 0.2,
+      });
+    } catch { return fail(res, 500, 'ENTITY_EXTRACTION_FAILED'); }
+  });
+
+  const recallSchema = z.object({
+    productId: uuid, title: z.string().trim().min(1).max(200), reason: z.string().trim().min(1).max(2000),
+    severity: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+    status: z.enum(['open', 'investigating', 'resolved', 'closed']).optional(),
+    batchNumber: z.string().max(80).nullable().optional(),
+    lotNumber: z.string().max(80).nullable().optional(),
+    affectedQuantity: z.number().nonnegative().nullable().optional(),
+    resolutionNotes: z.string().max(2000).nullable().optional(),
+  }).strict();
+
+  app.get('/api/db/recalls', ...readOps, async (req, res) => {
+    try {
+      const { productId, status } = req.query || {};
+      const params = []; const where = [];
+      if (productId) { params.push(String(productId)); where.push(`product_id=$${params.length}`); }
+      if (status) { params.push(String(status)); where.push(`status=$${params.length}`); }
+      const sql = `SELECT r.*, p.name AS product_name, u.full_name AS reported_by_name FROM product_recall_cases r JOIN products p ON p.id=r.product_id LEFT JOIN app_users u ON u.id=r.reported_by ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY r.reported_at DESC LIMIT 200`;
+      const rows = (await query(sql, params)).rows;
+      res.json({ recalls: rows, count: rows.length });
+    } catch { return fail(res, 500, 'RECALLS_QUERY_FAILED'); }
+  });
+
+  app.post('/api/db/recalls', ...admin, async (req, res) => {
+    const p = recallSchema.safeParse(req.body || {});
+    if (!p.success) return fail(res, 400, 'INVALID_RECALL');
+    const b = p.data;
+    try {
+      const r = await withTransaction(async (c) => {
+        const ins = await c.query(`INSERT INTO product_recall_cases(product_id,title,reason,severity,status,batch_number,lot_number,affected_quantity,reported_by)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+          [b.productId, b.title, b.reason, b.severity || 'medium', b.status || 'open', b.batchNumber ?? null, b.lotNumber ?? null, b.affectedQuantity ?? null, req.user.sub]);
+        await c.query(`INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,'recall.create','product_recall',$2,$3)`,
+          [req.user.sub, ins.rows[0].id, { productId: b.productId, severity: b.severity || 'medium' }]);
+        return ins.rows[0];
+      });
+      res.status(201).json(r);
+    } catch { return fail(res, 500, 'RECALL_CREATE_FAILED'); }
+  });
+
+  app.patch('/api/db/recalls/:id', ...admin, async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_ID');
+    const p = z.object({
+      status: z.enum(['open', 'investigating', 'resolved', 'closed']).optional(),
+      severity: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+      resolutionNotes: z.string().max(2000).nullable().optional(),
+      title: z.string().trim().min(1).max(200).optional(),
+      reason: z.string().trim().min(1).max(2000).optional(),
+    }).strict().safeParse(req.body || {});
+    if (!p.success) return fail(res, 400, 'INVALID_RECALL_PATCH');
+    const b = p.data;
+    try {
+      const sets = []; const params = [];
+      if (b.status !== undefined) { params.push(b.status); sets.push(`status=$${params.length}`); if (b.status === 'resolved' || b.status === 'closed') { params.push(req.user.sub); sets.push(`resolved_by=$${params.length}`); sets.push('resolved_at=now()'); } }
+      if (b.severity !== undefined) { params.push(b.severity); sets.push(`severity=$${params.length}`); }
+      if (b.resolutionNotes !== undefined) { params.push(b.resolutionNotes); sets.push(`resolution_notes=$${params.length}`); }
+      if (b.title !== undefined) { params.push(b.title); sets.push(`title=$${params.length}`); }
+      if (b.reason !== undefined) { params.push(b.reason); sets.push(`reason=$${params.length}`); }
+      if (!sets.length) return fail(res, 400, 'NO_FIELDS');
+      sets.push('updated_at=now()');
+      params.push(req.params.id);
+      const r = await query(`UPDATE product_recall_cases SET ${sets.join(',')} WHERE id=$${params.length} RETURNING *`, params);
+      if (!r.rowCount) return fail(res, 404, 'RECALL_NOT_FOUND');
+      res.json(r.rows[0]);
+    } catch { return fail(res, 500, 'RECALL_UPDATE_FAILED'); }
+  });
+
+  const complaintSchema = z.object({
+    productId: uuid, description: z.string().trim().min(1).max(4000),
+    complainant: z.string().max(200).nullable().optional(),
+    channel: z.enum(['phone', 'email', 'portal', 'field', 'regulator', 'other']).optional(),
+    severity: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+    status: z.enum(['open', 'triaged', 'investigating', 'resolved', 'closed']).optional(),
+    resolutionNotes: z.string().max(2000).nullable().optional(),
+  }).strict();
+
+  app.get('/api/db/complaints', ...readOps, async (req, res) => {
+    try {
+      const { productId, status } = req.query || {};
+      const params = []; const where = [];
+      if (productId) { params.push(String(productId)); where.push(`product_id=$${params.length}`); }
+      if (status) { params.push(String(status)); where.push(`status=$${params.length}`); }
+      const sql = `SELECT c.*, p.name AS product_name, u.full_name AS reported_by_name FROM product_complaint_cases c JOIN products p ON p.id=c.product_id LEFT JOIN app_users u ON u.id=c.reported_by ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.reported_at DESC LIMIT 200`;
+      const rows = (await query(sql, params)).rows;
+      res.json({ complaints: rows, count: rows.length });
+    } catch { return fail(res, 500, 'COMPLAINTS_QUERY_FAILED'); }
+  });
+
+  app.post('/api/db/complaints', ...readOps, async (req, res) => {
+    const p = complaintSchema.safeParse(req.body || {});
+    if (!p.success) return fail(res, 400, 'INVALID_COMPLAINT');
+    const b = p.data;
+    try {
+      const r = await query(`INSERT INTO product_complaint_cases(product_id,complainant,channel,description,severity,status,reported_by)
+        VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [b.productId, b.complainant ?? null, b.channel || 'phone', b.description, b.severity || 'medium', b.status || 'open', req.user.sub]);
+      await audit(req.user.sub, 'complaint.create', 'product_complaint', r.rows[0].id, { productId: b.productId, severity: b.severity || 'medium' });
+      res.status(201).json(r.rows[0]);
+    } catch { return fail(res, 500, 'COMPLAINT_CREATE_FAILED'); }
+  });
+
+  app.patch('/api/db/complaints/:id', ...admin, async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_ID');
+    const p = z.object({
+      status: z.enum(['open', 'triaged', 'investigating', 'resolved', 'closed']).optional(),
+      severity: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+      resolutionNotes: z.string().max(2000).nullable().optional(),
+    }).strict().safeParse(req.body || {});
+    if (!p.success) return fail(res, 400, 'INVALID_COMPLAINT_PATCH');
+    const b = p.data;
+    try {
+      const sets = []; const params = [];
+      if (b.status !== undefined) { params.push(b.status); sets.push(`status=$${params.length}`); if (b.status === 'resolved' || b.status === 'closed') { params.push(req.user.sub); sets.push(`resolved_by=$${params.length}`); sets.push('resolved_at=now()'); } }
+      if (b.severity !== undefined) { params.push(b.severity); sets.push(`severity=$${params.length}`); }
+      if (b.resolutionNotes !== undefined) { params.push(b.resolutionNotes); sets.push(`resolution_notes=$${params.length}`); }
+      if (!sets.length) return fail(res, 400, 'NO_FIELDS');
+      sets.push('updated_at=now()');
+      params.push(req.params.id);
+      const r = await query(`UPDATE product_complaint_cases SET ${sets.join(',')} WHERE id=$${params.length} RETURNING *`, params);
+      if (!r.rowCount) return fail(res, 404, 'COMPLAINT_NOT_FOUND');
+      res.json(r.rows[0]);
+    } catch { return fail(res, 500, 'COMPLAINT_UPDATE_FAILED'); }
+  });
+
+  const marketSchema = z.object({
+    productId: uuid.nullable().optional(),
+    signalType: z.enum(['price', 'availability', 'demand', 'tender', 'competitor', 'regulation', 'other']),
+    source: z.string().trim().min(1).max(200),
+    value: z.string().max(500).nullable().optional(),
+    numericValue: z.number().nullable().optional(),
+    notes: z.string().max(2000).nullable().optional(),
+  }).strict();
+
+  app.get('/api/db/market-signals', ...readOps, async (req, res) => {
+    try {
+      const { productId, signalType } = req.query || {};
+      const params = []; const where = [];
+      if (productId) { params.push(String(productId)); where.push(`product_id=$${params.length}`); }
+      if (signalType) { params.push(String(signalType)); where.push(`signal_type=$${params.length}`); }
+      const sql = `SELECT m.*, p.name AS product_name, u.full_name AS created_by_name FROM market_signals m LEFT JOIN products p ON p.id=m.product_id LEFT JOIN app_users u ON u.id=m.created_by ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY m.observed_at DESC LIMIT 200`;
+      const rows = (await query(sql, params)).rows;
+      res.json({ signals: rows, count: rows.length });
+    } catch { return fail(res, 500, 'MARKET_SIGNALS_QUERY_FAILED'); }
+  });
+
+  app.post('/api/db/market-signals', ...readOps, async (req, res) => {
+    const p = marketSchema.safeParse(req.body || {});
+    if (!p.success) return fail(res, 400, 'INVALID_MARKET_SIGNAL');
+    const b = p.data;
+    try {
+      const r = await query(`INSERT INTO market_signals(product_id,signal_type,source,value,numeric_value,notes,created_by)
+        VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [b.productId ?? null, b.signalType, b.source, b.value ?? null, b.numericValue ?? null, b.notes ?? null, req.user.sub]);
+      res.status(201).json(r.rows[0]);
+    } catch { return fail(res, 500, 'MARKET_SIGNAL_CREATE_FAILED'); }
+  });
+
+  app.post('/api/db/profile-values/bulk-verify', ...admin, async (req, res) => {
+    const p = z.object({
+      items: z.array(z.object({ productId: uuid, fieldCode: z.string().trim().min(1).max(80) })).min(1).max(500),
+      toStatus: z.enum(['confirmed', 'reviewed', 'suggested']).default('confirmed'),
+      reason: z.string().max(500).optional(),
+    }).strict().safeParse(req.body || {});
+    if (!p.success) return fail(res, 400, 'INVALID_BULK_VERIFY');
+    const b = p.data;
+    try {
+      const result = await withTransaction(async (c) => {
+        let updated = 0;
+        for (const it of b.items) {
+          const cur = (await c.query('SELECT verification_status FROM product_profile_values WHERE product_id=$1 AND field_code=$2', [it.productId, it.fieldCode])).rows[0];
+          if (!cur) continue;
+          await c.query(`UPDATE product_profile_values SET verification_status=$1, verified_by=$2, verified_at=now(), updated_at=now() WHERE product_id=$3 AND field_code=$4`,
+            [b.toStatus, req.user.sub, it.productId, it.fieldCode]);
+          await c.query(`INSERT INTO bulk_review_actions(product_id,field_code,from_status,to_status,reason,performed_by) VALUES($1,$2,$3,$4,$5,$6)`,
+            [it.productId, it.fieldCode, cur.verification_status, b.toStatus, b.reason ?? null, req.user.sub]);
+          updated++;
+        }
+        await c.query(`INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,'profile.bulk_verify','bulk_review',gen_random_uuid(),$2)`,
+          [req.user.sub, { count: updated, toStatus: b.toStatus }]);
+        return { updated, total: b.items.length };
+      });
+      res.json(result);
+    } catch { return fail(res, 500, 'BULK_VERIFY_FAILED'); }
+  });
+
+  app.get('/api/db/bulk-review-actions', ...readOps, async (req, res) => {
+    try {
+      const rows = (await query(`SELECT b.*, p.name AS product_name, u.full_name AS performed_by_name FROM bulk_review_actions b JOIN products p ON p.id=b.product_id LEFT JOIN app_users u ON u.id=b.performed_by ORDER BY b.performed_at DESC LIMIT 200`)).rows;
+      res.json({ actions: rows, count: rows.length });
+    } catch { return fail(res, 500, 'BULK_REVIEW_QUERY_FAILED'); }
+  });
+
+  app.get('/api/store/products/:id/sources', async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_PRODUCT_ID');
+    try {
+      const product = (await query('SELECT id,name,name_en,sku,active FROM products WHERE id=$1 AND active=true', [req.params.id])).rows[0];
+      if (!product) return fail(res, 404, 'PRODUCT_NOT_FOUND');
+      const values = (await query(`SELECT ppv.field_code, ppv.value, ppv.value_label, ppv.source, ppv.confidence, ppv.verification_status, ppv.verified_at,
+        ae.source_type, ae.source_ref, ae.source_url, ae.source_page, ae.source_region, ae.raw_value, ae.normalized_value, ae.unit_original, ae.unit_normalized
+        FROM product_profile_values ppv
+        LEFT JOIN attribute_evidence ae ON ae.id = ppv.evidence_id
+        WHERE ppv.product_id=$1 AND ppv.verification_status IN ('confirmed','reviewed') ORDER BY ppv.field_code`, [req.params.id])).rows;
+      res.json({ product: { id: product.id, name: product.name, nameEn: product.name_en, sku: product.sku }, sources: values });
+    } catch { return fail(res, 500, 'PUBLIC_SOURCES_FAILED'); }
+  });
+
+  app.post('/api/db/import/text', ...admin, async (req, res) => {
+    const text = String(req.body?.text || '').trim();
+    const format = String(req.body?.format || 'csv').toLowerCase();
+    if (!text) return fail(res, 400, 'TEXT_REQUIRED');
+    try {
+      const lines = text.split(/\r?\n/).filter((l) => l.trim());
+      const rows = [];
+      for (const line of lines) {
+        const cols = format === 'tsv' ? line.split('\t') : line.split(',').map((c) => c.replace(/^"|"$/g, '').replace(/""/g, '"'));
+        rows.push(cols.map((c) => c.trim()));
+      }
+      res.json({ format, rowCount: rows.length, rows: rows.slice(0, 1000), truncated: rows.length > 1000 });
+    } catch { return fail(res, 500, 'TEXT_IMPORT_FAILED'); }
+  });
 }
