@@ -334,11 +334,24 @@ export function registerStorefrontRoutes({ app, query }) {
       GROUP BY c.id,c.code,c.name,c.description
       HAVING count(p.id) > 0
       ORDER BY c.name`)).rows;
+    // Child categories get their own public identity through /store/section/:code.
+    // Counts come from sellable products only and never include drafts.
+    const childRows = rows.length ? (await query(`SELECT s.parent_id,s.id,s.code,s.name,
+      count(p.id)::int AS product_count
+      FROM categories s
+      LEFT JOIN products p ON p.category_id=s.id AND p.active=true AND p.status='active' AND p.can_sell=true
+        AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)
+      WHERE s.active=true AND s.parent_id=ANY($1::uuid[])
+      GROUP BY s.parent_id,s.id,s.code,s.name ORDER BY s.name`, [rows.map((r) => r.id)])).rows : [];
     res.json({ categories: rows.map((r) => ({
       id: r.id, code: r.code, name: r.name, nameEn: r.name, description: r.description,
       productCount: r.product_count, activeCount: r.active_count, inStockCount: r.in_stock_count,
       brandCount: r.brand_count, minPrice: Number(r.min_price || 0), maxPrice: Number(r.max_price || 0),
       image: r.image || null,
+      subcategories: childRows.filter((child) => String(child.parent_id) === String(r.id)).map((child) => ({
+        id: child.id, code: child.code, name: child.name, nameEn: child.name,
+        productCount: Number(child.product_count || 0),
+      })),
     })) });
   }));
 
@@ -415,9 +428,12 @@ export function registerStorefrontRoutes({ app, query }) {
     const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 100);
     const offset = Math.max(Number(req.query.offset) || 0, 0);
     const channel = await channelFor(req);
+    // `price` is the selected alias; it is already COALESCEd to zero. Postgres
+    // only resolves bare output aliases in ORDER BY, not aliases inside an
+    // expression, and `base` was never joined in this query.
     const sortMap = {
       name: 'p.name', newest: 'p.created_at DESC',
-      price_asc: 'COALESCE(base.price,0) ASC', price_desc: 'COALESCE(base.price,0) DESC',
+      price_asc: 'price ASC', price_desc: 'price DESC',
     };
     const order = sortMap[String(req.query.sort || 'name')] || 'p.name';
     const count = (await query(`SELECT count(*)::int AS c FROM products p

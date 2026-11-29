@@ -272,6 +272,13 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
   // -------------------------------------------------------------------------
   // Public options and quote
   // -------------------------------------------------------------------------
+  // Delivery selector in the global store shell. This is a read-only list of
+  // active zones; the authoritative fee/ETA is always recalculated on checkout.
+  app.get('/api/store/delivery-zones', guarded(async (_req, res) => {
+    const zones = (await query('SELECT * FROM store_delivery_zones WHERE active=true ORDER BY sort_order,code')).rows;
+    res.json({ zones: zones.map(publicZone) });
+  }));
+
   app.get('/api/store/checkout/options', guarded(async (req, res) => {
     const channel = await channelFor(req);
     const zones = (await query('SELECT * FROM store_delivery_zones WHERE active=true ORDER BY sort_order,code')).rows;

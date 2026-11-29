@@ -48,6 +48,7 @@ const moduleGroups: { group: string; items: { key: string; label: string; icon: 
     { key: 'display', label: 'إعدادات العرض', icon: <SlidersHorizontal size={15} /> },
     { key: 'facets', label: 'فلاتر البحث', icon: <ListFilter size={15} /> },
     { key: 'knowledge', label: 'قاعدة المعرفة الطبية', icon: <Package size={15} /> },
+    { key: 'promo-metrics', label: 'قياس العروض', icon: <Activity size={15} /> },
   ] },
   { group: 'الامتثال الطبي', items: [
     { key: 'compliance', label: 'بوابة الامتثال', icon: <ShieldCheck size={15} /> },
@@ -241,6 +242,7 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
   const [picker, setPicker] = useState<{ id: string; name: string; products: any[]; selected: string[] } | null>(null);
   const [pickerQuery, setPickerQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [promoMetrics, setPromoMetrics] = useState<any>(null);
 
   const bump = () => setReloadKey((value) => value + 1);
 
@@ -264,6 +266,7 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
       })));
     }).catch(() => {});
     if (module === 'pages') void apiRequest('/api/admin/pages').then((data: any) => setPages(data.items || [])).catch(() => {});
+    if (module === 'promo-metrics') void apiRequest('/api/admin/promo-metrics?days=30').then((data: any) => setPromoMetrics(data)).catch(() => setPromoMetrics(null));
     if (module === 'menus') void apiRequest('/api/admin/menus').then((data: any) => {
       setMenus(data.items || []);
       setSelectedMenu((current) => current || data.items?.[0]?.id || '');
@@ -833,7 +836,7 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
                   <label>العنوان<input value={blockForm.title} onChange={(e) => setBlockForm({ ...blockForm, title: e.target.value })} /></label>
                   <label>الترتيب<input type="number" value={blockForm.sortOrder} onChange={(e) => setBlockForm({ ...blockForm, sortOrder: Number(e.target.value) })} /></label>
                   <label>ظاهر<input type="checkbox" checked={!!blockForm.visible} onChange={(e) => setBlockForm({ ...blockForm, visible: e.target.checked })} /></label>
-                  <label className="wide">الإعدادات (JSON)<textarea rows={2} dir="ltr" value={blockForm.config} onChange={(e) => setBlockForm({ ...blockForm, config: e.target.value })} /></label>
+                  <label className="wide" title="أضف promoCode داخل الإعدادات لقياس المشاهدات والنقر بعد نشر الصفحة">الإعدادات ( JSON ) — استخدم promoCode لقياس العرض التجاري<textarea rows={2} dir="ltr" value={blockForm.config} onChange={(e) => setBlockForm({ ...blockForm, config: e.target.value })} /></label>
                   <label className="wide">مصدر البيانات (JSON)<textarea rows={2} dir="ltr" value={blockForm.dataSource} onChange={(e) => setBlockForm({ ...blockForm, dataSource: e.target.value })} /></label>
                   <div className="ac-form-actions">
                     <button className="primary" disabled={busy} onClick={() => void saveBlock()}><Save size={13} /> {editBlockId ? 'حفظ القسم' : 'إضافة قسم'}</button>
@@ -895,6 +898,20 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
           </tbody></table></div>
         </>}
 
+        {module === 'promo-metrics' && <>
+          <div className="ac-panel-head"><div><h4>قياس العروض المنشورة</h4>
+            <p className="muted">المشاهدات والنقر تُسجَّل فقط لكتلة منشورة تحمل promoCode داخل إعداداتها، دون هوية أو عنوان IP.</p></div>
+            <button className="ghost" onClick={bump}><RefreshCw size={13} /> تحديث</button></div>
+          <div className="ac-stats">{[
+            ['إجمالي الأحداث (30 يوماً)', promoMetrics?.total], ['رموز العروض', promoMetrics?.codes],
+            ['أعلى كود', promoMetrics?.summary?.[0]?.promo_code],
+          ].map(([label, value]) => <div key={String(label)} className="ac-stat"><span>{label}</span><b>{value ?? '—'}</b></div>)}</div>
+          <div className="ac-table-wrap"><table className="ac-table"><thead><tr><th>الرمز</th><th>الحدث</th><th>القناة</th><th>الصفحة</th><th>العدد</th></tr></thead><tbody>
+            {(promoMetrics?.summary || []).map((row: any, index: number) => <tr key={`${row.promo_code}-${row.event_type}-${index}`}>
+              <td>{row.promo_code}</td><td>{row.event_type}</td><td>{row.channel_code}</td><td>{row.pageSlug || '—'}</td><td>{row.count}</td>
+            </tr>)}
+          </tbody></table></div>
+        </>}
         {module === 'product-content' && <ProductContentWorkspace notify={notify} />}
         {specs[module] && <CrudPanel key={module} spec={specs[module]} notify={notify} reloadKey={reloadKey} />}
       </div>

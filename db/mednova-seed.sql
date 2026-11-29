@@ -1,5 +1,5 @@
 -- MEDNOVA development snapshot
--- Schema: migrations 001-034 + catalog data (incl. generated product images).
+-- Schema: migrations 001-035 + catalog data (incl. generated product images).
 -- Auth sessions, reset tokens, preview tokens and idempotency keys are excluded.
 -- \restrict/\unrestrict lines and the PG17+ SET transaction_timeout were removed.
 -- See db/README.md.
@@ -2127,6 +2127,22 @@ ALTER SEQUENCE public.storefront_interactions_id_seq OWNED BY public.storefront_
 
 
 --
+-- Name: storefront_promo_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.storefront_promo_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    channel_code text NOT NULL,
+    page_slug text DEFAULT ''::text NOT NULL,
+    block_key text NOT NULL,
+    promo_code text NOT NULL,
+    event_type text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT storefront_promo_events_event_type_check CHECK ((event_type = ANY (ARRAY['impression'::text, 'click'::text])))
+);
+
+
+--
 -- Name: term_dictionary; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2536,7 +2552,7 @@ df5aac65-4227-41fd-a308-0d21fa6bf16f	MAINTENANCE	قرب موعد صيانة جه
 --
 
 COPY public.app_users (id, username, full_name, email, phone, password_hash, role, status, created_at, updated_at, failed_login_count, locked_until) FROM stdin;
-ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin	مدير النظام	admin@mednova.local	\N	scrypt$339ac7f53775c62495d266216d4dc6e8$5b7beac0784cf343f7f4c0c57019681aa1c35ad96482286e9407d65e6509e30b8d67c156575b3f0d4f79e4aa250d0d9c667c4588d02a6eef174cebe06acd8a42	admin	active	2026-11-26 21:02:36.48931+03	2026-11-29 17:39:26.035005+03	0	\N
+ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin	مدير النظام	admin@mednova.local	\N	scrypt$339ac7f53775c62495d266216d4dc6e8$5b7beac0784cf343f7f4c0c57019681aa1c35ad96482286e9407d65e6509e30b8d67c156575b3f0d4f79e4aa250d0d9c667c4588d02a6eef174cebe06acd8a42	admin	active	2026-11-26 21:02:36.48931+03	2026-11-29 18:42:08.077176+03	0	\N
 2d250803-fc01-4582-83af-d95145f45e54	accountant	المحاسب	accountant@mednova.local	\N	scrypt$3ead3e69fdf78e67923aff189064c8df$7080aff3e8d839430c0c313b902927cf8eab589dc8734f2205815d932f900e9c64d4f7ea06f6cfbbed6789549ec2aa0c3fcd03f08fc63ce1b46e64e1786c487b	accountant	active	2026-11-26 23:19:22.753408+03	2026-11-26 23:19:59.423897+03	0	\N
 e0265f6e-3dfb-45d8-b85b-b8a2cde6ecb1	warehouse	أمين المستودع	warehouse@mednova.local	\N	scrypt$94ac708ccba4a179085c4c4ecd1fc67d$f56b52fcaf202466db32891847fe34b4fe9da7e649c852edd8da463dd6d96727acea1fb3ae89053afd68a7a0147176248dcb9ff817c0c911a274796812bb54ae	warehouse	active	2026-11-26 23:19:22.864458+03	2026-11-26 23:19:59.624686+03	0	\N
 3f906777-304a-43f4-b68a-1ed3392e334b	sales	مندوب المبيعات	sales@mednova.local	\N	scrypt$321038da05cdc7a0a511c0f0c3da93da$e3484e2fa6b1785a07dbfd7fd4038cb0d27a9ae0d19c57c5dcbe0934b3cf5f73862bf6b7e8487d570b4314e3008fd9623e6a24775bc829a1338cf1649298676d	sales	active	2026-11-26 23:19:22.967907+03	2026-11-26 23:19:59.796677+03	0	\N
@@ -5306,6 +5322,8 @@ c6b95e2d-aa1d-4c8b-b783-b32af45a850b	ff0058eb-ad60-4596-bbce-28ed74b1bd32	admin_
 e3419f77-6328-4e06-a377-64a9dfa90ae2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 17:23:19.147792+03
 75dfe5bc-822f-45c2-b205-329d114e972a	16050f8c-fb13-4f80-ba7d-46fd09991982	login_success	user	16050f8c-fb13-4f80-ba7d-46fd09991982	{}	2026-11-29 17:24:44.996695+03
 1414f5e6-238b-4935-acc4-3bd98976d92c	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_success	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{}	2026-11-29 17:39:26.163402+03
+afb2000f-c494-4267-aedf-c5daf70aedb2	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_failed	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{"username": "admin"}	2026-11-29 18:24:38.705874+03
+76e0ff96-7ec5-4a2b-9f89-730c8b07e657	ff0058eb-ad60-4596-bbce-28ed74b1bd32	login_failed	user	ff0058eb-ad60-4596-bbce-28ed74b1bd32	{"username": "admin"}	2026-11-29 18:24:40.436649+03
 \.
 
 
@@ -10126,6 +10144,7 @@ COPY public.purchase_orders (id, order_no, supplier_id, warehouse_id, status, cu
 --
 
 COPY public.quote_request_lines (id, request_id, product_id, quantity, quoted_unit_price, notes) FROM stdin;
+411365fd-233c-45c3-82a6-84802dc47376	ba11bed5-dab5-41ed-b305-43bd47272b01	5ab0d8ab-71bb-4897-b37c-606145524ca7	10.000	\N	\N
 \.
 
 
@@ -10134,6 +10153,7 @@ COPY public.quote_request_lines (id, request_id, product_id, quantity, quoted_un
 --
 
 COPY public.quote_requests (id, request_no, organization_id, requested_by, status, notes, quoted_at, quoted_by, valid_until, customer_response, sales_order_id, created_at, updated_at) FROM stdin;
+ba11bed5-dab5-41ed-b305-43bd47272b01	QR-1795965991936-6475EA	dd77dee6-8ac2-459f-b28f-09fe8b91139f	\N	requested	\N	\N	\N	\N	\N	\N	2026-11-29 18:26:31.935695+03	2026-11-29 18:26:31.935695+03
 \.
 
 
@@ -10625,7 +10645,8 @@ COPY public.schema_migrations (version, applied_at, checksum) FROM stdin;
 031_catalog_knowledge_foundation	2026-11-28 22:27:24.265479+03	45960252ed8e54531d85dbc1b0c2770f33eb52d177a47deb6276adc3c0a4f39e
 032_recall_complaint_market_and_bulk_review	2026-11-29 04:42:51.685296+03	a25a601a634f30678f9972d6306e89338e8eb3989c18d591b3a630f7a2175219
 033_quote_to_delivery	2026-11-29 06:12:39.065409+03	e9f877179254ddc0b907ba27cdbaf2ef58fe0e0281cd6f4d595ecfc97fde112a
-034_store_checkout_and_orders	2026-11-29 16:55:45.44932+03	0fcb9a5177395e742ed4755f6ee76378fb2c70e8aa17394180f3c6ba1794d1b0
+035_storefront_merchandising	2026-11-29 18:39:45.862734+03	c8d3297554d2e650a6e70cce5e27e06eadd867ffb308b6e1947518b21532417e
+034_store_checkout_and_orders	2026-11-29 16:55:45.44932+03	deb0c4854943ae053044aaa7c2c5bd84ae9ca22951a69544a84e3da7a914c780
 \.
 
 
@@ -11134,8 +11155,8 @@ COPY public.store_orders (id, order_no, tracking_token, channel_code, buyer_user
 --
 
 COPY public.store_pages (id, code, slug, title, title_en, page_type, status, channel_id, parent_id, seo, settings, published_version, created_by, updated_by, created_at, updated_at) FROM stdin;
-37a9ccea-e97a-4328-a58e-09aef1ddf139	HOME	/	الرئيسية	Home	home	published	\N	\N	{"title": "MEDNOVA | التجارة الطبية الذكية", "description": "متجر المستلزمات الطبية"}	{}	1	\N	\N	2026-11-27 04:19:19.852809+03	2026-11-27 04:19:19.852809+03
 780d9c8c-e68e-4a54-8883-c105d1f7848f	CATALOG	/products	كل المنتجات	All Products	listing	draft	\N	\N	{"title": "كل المنتجات"}	{}	\N	\N	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-27 04:19:19.852809+03	2026-11-27 04:46:15.534701+03
+37a9ccea-e97a-4328-a58e-09aef1ddf139	HOME	/	الرئيسية	Home	home	published	\N	\N	{"title": "MEDNOVA | التجارة الطبية الذكية", "description": "متجر المستلزمات الطبية"}	{}	1	\N	ff0058eb-ad60-4596-bbce-28ed74b1bd32	2026-11-27 04:19:19.852809+03	2026-11-27 04:19:19.852809+03
 \.
 
 
@@ -11155,6 +11176,14 @@ COPY public.storefront_interactions (id, product_id, module_id, channel_code, ev
 38	97332cdf-2315-4cc6-9ae9-1a9f4c2b39cd	\N	B2B	product_view	\N	2026-11-28 23:20:47.94437+03
 39	73297864-f9d5-411e-8cd5-21c5eb0575f9	\N	B2B	product_view	\N	2026-11-28 23:21:24.75956+03
 40	18e1d5a4-e3e3-4d3f-9752-97c980c0d987	\N	B2B	product_view	\N	2026-11-28 23:21:27.763836+03
+\.
+
+
+--
+-- Data for Name: storefront_promo_events; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.storefront_promo_events (id, channel_code, page_slug, block_key, promo_code, event_type, created_at) FROM stdin;
 \.
 
 
@@ -12628,6 +12657,14 @@ ALTER TABLE ONLY public.storefront_interactions
 
 
 --
+-- Name: storefront_promo_events storefront_promo_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.storefront_promo_events
+    ADD CONSTRAINT storefront_promo_events_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: term_dictionary term_dictionary_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -13298,6 +13335,20 @@ CREATE INDEX idx_si_event_created ON public.storefront_interactions USING btree 
 --
 
 CREATE INDEX idx_si_product_created ON public.storefront_interactions USING btree (product_id, created_at DESC);
+
+
+--
+-- Name: idx_spe_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_spe_created ON public.storefront_promo_events USING btree (created_at);
+
+
+--
+-- Name: idx_spe_lookup; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_spe_lookup ON public.storefront_promo_events USING btree (channel_code, promo_code, event_type, created_at DESC);
 
 
 --

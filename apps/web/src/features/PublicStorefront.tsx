@@ -319,6 +319,30 @@ function ProductCollection({source, locale, currency, variant, cart, channelCode
   </div>;
 }
 
+// One anonymous impression per published promo block, counted only when the
+// card actually enters the viewport. No identity, IP or URL is captured.
+function PromoTracker({onImpress}: {onImpress: () => void}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const fired = useRef(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || fired.current) return;
+    // The visually hidden marker has no layout box; observe its section so the
+    // impression fires only when the actual promotional card is visible.
+    const target = node.parentElement || node;
+    if (typeof IntersectionObserver === 'undefined') { fired.current = true; onImpress(); return; }
+    const observer = new IntersectionObserver((entries) => {
+      if (fired.current || !entries.some((entry) => entry.isIntersecting)) return;
+      fired.current = true;
+      onImpress();
+      observer.disconnect();
+    }, {threshold: 0.2});
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [onImpress]);
+  return <span ref={ref} className="ps-sr-only" aria-hidden="true"/>;
+}
+
 export default function PublicStorefront() {
   // Cookie presence only selects the return link; no session request is made here.
   // Guests keep the zero-session-probe storefront behaviour.
@@ -350,6 +374,10 @@ export default function PublicStorefront() {
   const [catalog, setCatalog] = useState<CatalogResponse>({items: [], total: 0, limit: 12, offset: 0});
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [storeCategories, setStoreCategories] = useState<AnyRecord[]>([]);
+  const [deliveryZones, setDeliveryZones] = useState<AnyRecord[]>([]);
+  const [deliveryZoneCode, setDeliveryZoneCode] = useState(() => {
+    try { return localStorage.getItem('mednova_store_zone') || ''; } catch { return ''; }
+  });
   const [query, setQuery] = useState<CatalogState>(() => initialCatalog());
   const catalogRatings = useReviewSummaries(catalog.items, channelCode);
   const [searchDraft, setSearchDraft] = useState(() => initialCatalog().q);
@@ -402,6 +430,7 @@ export default function PublicStorefront() {
   const lastChannelRef = useRef(channelCode);
   const dir = locale === 'en' ? 'ltr' : 'rtl';
   const currency = String(channel.currency || 'YER');
+  const selectedZone = deliveryZones.find((zone: AnyRecord) => String(zone.code) === deliveryZoneCode) || null;
   const settings = useMemo(() => settingsMap(bootstrap?.settings), [bootstrap]);
   const storeName = configText(channel.settings, locale, ['store_name', 'name', 'title'])
     || textOf(settings.store_name, locale) || textOf(channel.name, locale);
@@ -412,8 +441,15 @@ export default function PublicStorefront() {
   const phone = configText(channel.settings, locale, ['store_phone', 'phone'])
     || textOf(settings.store_phone, locale);
   // Configured fulfilment copy only — never a computed or promised server date.
-  const deliveryText = configText(channel.settings, locale, ['delivery_estimate', 'deliveryText', 'delivery'])
-    || textOf(settings.delivery_estimate ?? settings.deliveryText, locale);
+  // The visitor's delivery zone adds ETA/fee context; checkout recalculates both.
+  const zoneDelivery = selectedZone
+    ? `${locale === 'en' ? (selectedZone.nameEn || selectedZone.name) : selectedZone.name} · ${Number(selectedZone.etaMinDays)}-${Number(selectedZone.etaMaxDays)} ${locale === 'en' ? 'days' : 'يوم'} · ${money(selectedZone.fee, currency, locale)}`
+    : '';
+  const deliveryText = [
+    configText(channel.settings, locale, ['delivery_estimate', 'deliveryText', 'delivery'])
+      || textOf(settings.delivery_estimate ?? settings.deliveryText, locale),
+    zoneDelivery,
+  ].filter(Boolean).join(' · ');
 
   // Published modules arrive on the product detail; draft modules only arrive
   // through an admin-issued preview token. Raw page blocks never qualify.
@@ -432,6 +468,41 @@ export default function PublicStorefront() {
     if (target) body.target = target;
     void apiRequest('/api/store/telemetry', {method: 'POST', body}).catch(() => {});
   }, [channelCode, route.kind]);
+
+  // Promo counters are anonymous like telemetry, but measure published blocks
+  // instead of products. An unpublished code is rejected by the server.
+  const reportPromo = useCallback((block: AnyRecord, eventType: 'impression' | 'click') => {
+    if (route.kind === 'preview') return;
+    const config = asObject(block.config);
+    const promoCode = String(config.promoCode || block.code || '').trim();
+    if (!/^[A-Za-z0-9_.:-]{1,60}$/.test(promoCode)) return;
+    const body = {
+      channelCode,
+      pageSlug: String(pageData?.page?.slug || '').slice(0, 120),
+      blockKey: String(block.id || block.code || promoCode).slice(0, 80),
+      promoCode, eventType,
+    };
+    void apiRequest('/api/store/promo-events', {method: 'POST', body}).catch(() => {});
+  }, [channelCode, pageData, route.kind]);
+
+  useEffect(() => {
+    let alive = true;
+    apiRequest('/api/store/delivery-zones')
+      .then((data: any) => {
+        if (!alive) return;
+        const zones = Array.isArray(data?.zones) ? data.zones : [];
+        setDeliveryZones(zones);
+        if (!zones.some((zone: AnyRecord) => String(zone.code) === deliveryZoneCode)) {
+          setDeliveryZoneCode(String(zones[0]?.code || ''));
+        }
+      })
+      .catch(() => { if (alive) setDeliveryZones([]); });
+    return () => { alive = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    try { if (deliveryZoneCode) localStorage.setItem('mednova_store_zone', deliveryZoneCode); } catch { /* storage disabled */ }
+  }, [deliveryZoneCode]);
 
   useEffect(() => {
     const onPop = () => {
@@ -1013,14 +1084,14 @@ export default function PublicStorefront() {
     </div>;
   };
 
-  const renderCta = (config: any) => {
+  const renderCta = (config: any, onClick?: () => void) => {
     const raw = configValue(config, locale, ['cta', 'button', 'link']) ?? config;
     const cta = asObject(raw);
     const label = typeof raw === 'string' ? raw : textOf(cta.label ?? cta.text ?? cta.title, locale);
     const url = safeDocumentHref(typeof raw === 'string' ? '' : String(cta.url ?? cta.href ?? ''));
     if (!label || !url) return null;
     const external = /^https?:\/\//i.test(url);
-    return <a className="ps-cta" href={url} target={cta.target === '_blank' ? '_blank' : undefined}
+    return <a className="ps-cta" href={url} onClick={onClick} target={cta.target === '_blank' ? '_blank' : undefined}
       rel={cta.target === '_blank' ? 'noopener noreferrer' : undefined}>{label}</a>;
   };
 
@@ -1074,38 +1145,64 @@ export default function PublicStorefront() {
       ? (index === 0 ? <h1 className="ps-block-title">{title}</h1> : <h3 className="ps-block-title">{title}</h3>)
       : null;
     const blockKey = block.id || `${type}-${index}`;
+    // Only an explicit promoCode turns a published block into a measured card.
+    // Drafts are never sent to the browser and previews are never measured.
+    const promoCode = String(configText(config, locale, ['promoCode']) || '').trim();
+    const measurablePromo = route.kind !== 'preview' && /^[A-Za-z0-9_.:-]{1,60}$/.test(promoCode);
+    const trackPromoClick = measurablePromo ? () => reportPromo(block, 'click') : undefined;
+    const promoTracker = measurablePromo ? <PromoTracker onImpress={() => reportPromo(block, 'impression')}/> : null;
 
     if (type === 'spacer') {
       return <div key={blockKey} className="ps-spacer" style={{height: `${Math.min(Math.max(Number(config.height || 24), 0), 240)}px`}} aria-hidden="true"/>;
     }
     if (type === 'product_grid' || type === 'product_carousel' || type === 'collection') {
-      return <section key={blockKey} className="ps-block ps-block-products" aria-label={title || undefined}>
-        {heading}{body && <p className="ps-muted">{body}</p>}
+      return <section key={blockKey} className={`ps-block ps-block-products ${measurablePromo ? 'ps-promo' : ''}`} aria-label={title || undefined}>
+        {promoTracker}{heading}{body && <p className="ps-muted">{body}</p>}
         <ProductCollection source={source} locale={locale} currency={currency} variant={type === 'product_carousel' ? 'carousel' : 'grid'}
           cart={cart} channelCode={channelCode} favorites={favoriteIds} compareIds={compareIds}
           onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>
-        {renderCta(config)}
+        {renderCta(config, trackPromoClick)}
       </section>;
     }
     if (type === 'category_grid') {
+      // Published collection chips stay the source of tiles; a category that
+      // has child categories also exposes them as independent section URLs.
       return <section key={blockKey} className="ps-block" aria-label={title || undefined}>
         {heading}{body && <p className="ps-muted">{body}</p>}
-        <div className="ps-category-grid">{chips.map((chip) => <button type="button" key={`${chip.key}-${chip.value}`} className="ps-category"
-          onClick={() => chip.key === 'page' ? navigateToPage(chip.value) : setQuery((current) => ({...current, [chip.key]: chip.value, offset: 0}))}><span className="ps-cat-ico"><Package size={17}/></span>{chip.label}</button>)}</div>
+        <div className="ps-category-grid">{chips.map((chip) => {
+          const category = chip.key === 'categoryId'
+            ? storeCategories.find((item: AnyRecord) => String(item.id) === chip.value) : null;
+          const children = Array.isArray(category?.subcategories) ? category.subcategories : [];
+          return <div className="ps-category-tile" key={`${chip.key}-${chip.value}`}>
+            <button type="button" className="ps-category"
+              onClick={() => category ? openSection(category)
+                : chip.key === 'page' ? navigateToPage(chip.value)
+                : setQuery((current) => ({...current, [chip.key]: chip.value, offset: 0}))}>
+              <span className="ps-cat-ico"><Package size={17}/></span>{chip.label}
+            </button>
+            {children.length > 0 && <div className="ps-subcategories">
+              {children.map((child: AnyRecord) => <button type="button" key={String(child.id || child.code)}
+                onClick={() => openSection(child)}>{sectionName(child, locale)}</button>)}
+            </div>}
+          </div>;
+        })}</div>
       </section>;
     }
     if (type === 'hero' || type === 'banner') {
-      return <section key={blockKey} className={`ps-hero ${type === 'banner' ? 'ps-banner' : ''}`}
+      const promoLabel = configText(config, locale, ['promoLabel', 'eyebrow', 'badge'])
+        || (locale === 'en' ? 'Medical supplies · Wholesale & retail' : 'مستلزمات طبية · جملة وتجزئة');
+      return <section key={blockKey} className={`ps-hero ${type === 'banner' ? 'ps-banner' : ''} ${measurablePromo ? 'ps-promo' : ''}`}
         style={image ? {backgroundImage: `linear-gradient(90deg,rgba(9,48,75,.88),rgba(9,48,75,.42)),url("${image.replace(/"/g, '%22')}")`} : undefined}>
+        {promoTracker}
         <div className="ps-hero-content">
-          <span className="ps-btn-promotion"><Sparkles size={13}/>{locale === 'en' ? 'Medical supplies · Wholesale & retail' : 'مستلزمات طبية · جملة وتجزئة'}</span>
-          {heading}{body && <p>{body}</p>}{renderCta(config)}
+          <span className="ps-btn-promotion"><Sparkles size={13}/>{promoLabel}</span>
+          {heading}{body && <p>{body}</p>}{renderCta(config, trackPromoClick)}
         </div>
       </section>;
     }
     if (type === 'rich_text') {
       return <section key={blockKey} className="ps-block ps-rich">{heading}
-        {(Array.isArray(body) ? body : [body]).filter(Boolean).map((paragraph: any, i: number) => <p key={i}>{textOf(paragraph, locale)}</p>)}{renderCta(config)}</section>;
+        {(Array.isArray(body) ? body : [body]).filter(Boolean).map((paragraph: any, i: number) => <p key={i}>{textOf(paragraph, locale)}</p>)}{renderCta(config, trackPromoClick)}</section>;
     }
     if (type === 'testimonials' || type === 'features') {
       return <section key={blockKey} className="ps-block" aria-label={title || undefined}>{heading}
@@ -1115,7 +1212,7 @@ export default function PublicStorefront() {
             <h4>{configText(obj, locale, ['title', 'name', 'author']) || textOf(item, locale)}</h4>
             <p>{configText(obj, locale, ['text', 'description', 'body', 'quote', 'content'])}</p>
           </article>;
-        })}</div>{renderCta(config)}</section>;
+        })}</div>{renderCta(config, trackPromoClick)}</section>;
     }
     if (type === 'faq') {
       return <section key={blockKey} className="ps-block" aria-label={title || undefined}>{heading}
@@ -1139,14 +1236,14 @@ export default function PublicStorefront() {
       // Raw HTML is deliberately rendered as text; page config is never trusted markup.
       const html = configText(config, locale, ['html', 'content', 'text', 'body']);
       return <section key={blockKey} className="ps-block ps-custom">{heading}
-        <pre>{html || textOf(block.title, locale)}</pre>{renderCta(config)}</section>;
+        <pre>{html || textOf(block.title, locale)}</pre>{renderCta(config, trackPromoClick)}</section>;
     }
     // Unknown but safe generic block: render whatever config provides.
-    return <section key={blockKey} className="ps-block ps-generic" data-block-type={type}>{heading}
+    return <section key={blockKey} className={`ps-block ps-generic ${measurablePromo ? 'ps-promo' : ''}`} data-block-type={type}>{promoTracker}{heading}
       {body && <p>{body}</p>}
       {image && <img className="ps-generic-image" src={image} alt={title || ''} loading="lazy"/>}
       {items.length > 0 && <ul>{items.map((item: any, i: number) => <li key={i}>{textOf(item, locale)}</li>)}</ul>}
-      {renderCta(config)}</section>;
+      {renderCta(config, trackPromoClick)}</section>;
   };
 
   const blocks = (Array.isArray(pageData?.blocks) ? pageData.blocks : [])
@@ -1350,6 +1447,20 @@ export default function PublicStorefront() {
             title={locale === 'en' ? 'العربية' : 'English'}>
             <Languages size={16}/>{locale === 'en' ? 'العربية' : 'English'}
           </button>
+          {deliveryZones.length > 0 && <label className="ps-zone">
+            <span className="ps-sr-only">{locale === 'en' ? 'Delivery zone' : 'منطقة التوصيل'}</span>
+            <Truck size={15}/>
+            <select value={deliveryZoneCode} aria-label={locale === 'en' ? 'Delivery zone' : 'منطقة التوصيل'}
+              onChange={(event) => {
+                const next = event.target.value;
+                try { localStorage.setItem('mednova_store_zone', next); } catch { /* storage disabled */ }
+                setDeliveryZoneCode(next);
+              }}>
+              {deliveryZones.map((zone: AnyRecord) => <option key={String(zone.code)} value={String(zone.code)}>
+                {locale === 'en' ? zone.nameEn || zone.name : zone.name}
+              </option>)}
+            </select>
+          </label>}
           {channels.length > 0 && <label className="ps-channel">
             <span className="ps-sr-only">{locale === 'en' ? 'Sales channel' : 'قناة البيع'}</span>
             <Globe2 size={15}/>

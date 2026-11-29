@@ -107,11 +107,17 @@ export default function StoreCheckout({locale, currency, channelCode, cart, sign
       .then((data: any) => {
         if (!alive) return;
         setOptions(data);
-        const firstZone = (data.zones || [])[0];
+        const zones = Array.isArray(data.zones) ? data.zones : [];
+        const firstZone = zones[0];
+        // The store shell's zone selection is a convenience; the server still
+        // calculates the authoritative fee and ETA on every quote and order.
+        let savedZone = '';
+        try { savedZone = localStorage.getItem('mednova_store_zone') || ''; } catch { /* storage disabled */ }
+        const preferredZone = zones.find((zone: any) => String(zone.code) === savedZone);
         const firstMethod = (data.paymentMethods || []).find((item: any) => item.enabled !== false);
         setForm((current) => ({
           ...current,
-          zoneCode: current.zoneCode || firstZone?.code || '',
+          zoneCode: current.zoneCode || preferredZone?.code || firstZone?.code || '',
           paymentMethod: firstMethod?.code || current.paymentMethod,
         }));
       })

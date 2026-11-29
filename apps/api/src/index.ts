@@ -22,6 +22,7 @@ import { registerQuoteRoutes } from './quoteRoutes.mjs';
 import { registerAdminControlPlaneRoutes } from './adminControlPlaneRoutes.mjs';
 import { registerStorefrontRoutes } from './storefrontRoutes.mjs';
 import { registerCheckoutRoutes } from './checkoutRoutes.mjs';
+import { registerPromoEventsRoutes } from './promoEventsRoutes.mjs';
 import { registerCommerceRoutes } from './commerceRoutes.mjs';
 import { registerSeoRoutes } from './seoRoutes.mjs';
 import { registerProductEnrichmentRoutes } from './productEnrichmentRoutes.mjs';
@@ -63,7 +64,7 @@ function setSessionCookies(res:any,token:string){const csrf=randomUUID().replace
 function clearSessionCookies(res:any){const secure=production?'; Secure':'';res.setHeader('Set-Cookie',[`${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,`${CSRF_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0${secure}`]);}
 // Telemetry is anonymous by design: no session cookie and no business write.
 // It is still strictly validated, rate limited and never carries identity.
-function csrfGuard(req:any,res:any,next:any){const publicCheckout=req.path==='/api/store/checkout'||req.path==='/api/store/checkout/quote'||req.path==='/api/store/orders/lookup'||(req.path.startsWith('/api/store/orders/')&&req.path.endsWith('/cancel'));if(req.path==='/auth/login'||req.path==='/auth/demo-login'||req.path==='/auth/password-reset/request'||req.path==='/auth/password-reset/confirm'||req.path==='/api/webhooks/stripe'||req.path==='/api/store/telemetry'||publicCheckout||req.path.startsWith('/api/demo/'))return next();const safe=['GET','HEAD','OPTIONS'].includes(req.method);if(safe)return next();const cookies=parseCookies(req.headers.cookie);const cookie=cookies[CSRF_COOKIE]||'';const header=String(req.headers['x-csrf-token']||'');if(!cookie||!header||cookie.length!==header.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(header)))return res.status(403).json({error:'CSRF_VALIDATION_FAILED'});next();}
+function csrfGuard(req:any,res:any,next:any){const publicCheckout=req.path==='/api/store/checkout'||req.path==='/api/store/checkout/quote'||req.path==='/api/store/orders/lookup'||(req.path.startsWith('/api/store/orders/')&&req.path.endsWith('/cancel'));if(req.path==='/auth/login'||req.path==='/auth/demo-login'||req.path==='/auth/password-reset/request'||req.path==='/auth/password-reset/confirm'||req.path==='/api/webhooks/stripe'||req.path==='/api/store/telemetry'||req.path==='/api/store/promo-events'||publicCheckout||req.path.startsWith('/api/demo/'))return next();const safe=['GET','HEAD','OPTIONS'].includes(req.method);if(safe)return next();const cookies=parseCookies(req.headers.cookie);const cookie=cookies[CSRF_COOKIE]||'';const header=String(req.headers['x-csrf-token']||'');if(!cookie||!header||cookie.length!==header.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(header)))return res.status(403).json({error:'CSRF_VALIDATION_FAILED'});next();}
 app.use(csrfGuard);
 async function auth(req:any,res:any,next:any){
  const cookies=parseCookies(req.headers.cookie); const token=cookies[SESSION_COOKIE]||'';
@@ -384,6 +385,7 @@ registerSeoRoutes({app,query});
 registerProductEnrichmentRoutes({app,auth,allow,query,withTransaction});
 registerComplianceRoutes({app,auth,allow,query,withTransaction});
 registerProductContentRoutes({app,auth,allow,query});
+registerPromoEventsRoutes({app,query,auth,allow});
 const port=Number(process.env.PORT||4100);
 async function start(){
  if(production&&(!JWT_SECRET||JWT_SECRET.length<32||JWT_SECRET.startsWith('CHANGE_ME'))){console.error('Production startup blocked: JWT_SECRET must be at least 32 characters.');process.exit(1);}
