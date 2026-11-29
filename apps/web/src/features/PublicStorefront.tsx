@@ -4,7 +4,7 @@ import {apiRequest} from '../api/client.mjs';
 import {categorySlug, findCategoryBySlug, sectionIdentity, sectionName, sectionTagline, SECTION_PALETTE} from './storeSections';
 import {
   BUYER_CART_KEY, GUEST_CART_KEY, clampQuantity, loadGuestCart, saveGuestCart, loadBuyerCart, saveBuyerCart,
-  addCartLine, updateCartQuantity, removeCartLine, normalizeLine,
+  addCartLine, normalizeLine, cartLineKey, updateCartLineByKey, removeCartLineByKey,
 } from '../cart/guestCart.mjs';
 import {isFavorite, loadFavorites, saveFavorites, toggleFavorite} from '../cart/favorites.mjs';
 import {loadRecentlyViewed, rememberViewed, saveRecentlyViewed} from '../cart/recentlyViewed.mjs';
@@ -401,7 +401,13 @@ export default function PublicStorefront() {
   const [catalogView, setCatalogView] = useState<'grid' | 'list'>('grid');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [detailQty, setDetailQty] = useState(1);
+  const [selectedOptionId, setSelectedOptionId] = useState('base');
   const [quoteProduct, setQuoteProduct] = useState<any>(null);
+  const [quoteOption, setQuoteOption] = useState<any>(null);
+  const openQuote = useCallback((product: AnyRecord, option: AnyRecord | null = null) => {
+    setQuoteProduct(product);
+    setQuoteOption(option);
+  }, []);
   const [quoteQty, setQuoteQty] = useState('10');
   const [quoteNotes, setQuoteNotes] = useState('');
   const [quoteOrg, setQuoteOrg] = useState('');
@@ -701,16 +707,24 @@ export default function PublicStorefront() {
       .then((results) => {
         if (!alive) return;
         const prices = new Map<string, number>();
+        const variantPrices = new Map<string, number>();
         for (const result of results) {
           if (result.status !== 'fulfilled') continue;
           const item = asObject(asObject(result.value).item ?? result.value);
           const id = String(item.id ?? '');
           const price = Number(item.price);
           if (id && Number.isFinite(price) && price >= 0) prices.set(id, price);
+          for (const option of Array.isArray(item.purchaseOptions) ? item.purchaseOptions : []) {
+            const variantId = String(asObject(option).variantId || '');
+            const optionPrice = Number(asObject(option).price);
+            if (variantId && Number.isFinite(optionPrice) && optionPrice >= 0) variantPrices.set(variantId, optionPrice);
+          }
         }
         if (!prices.size) return;
         setCart((current) => current.map((line) => prices.has(String(line.productId))
-          ? {...line, price: prices.get(String(line.productId)) as number} : line));
+          ? {...line, price: line.variantId && variantPrices.has(line.variantId)
+            ? variantPrices.get(line.variantId) as number
+            : line.variantId ? line.price : prices.get(String(line.productId)) as number} : line));
         setRecent((current) => current.map((item) => prices.has(item.productId)
           ? {...item, price: prices.get(item.productId) as number} : item));
         setNotice(localeRef.current === 'en'
@@ -725,6 +739,8 @@ export default function PublicStorefront() {
     let alive = true;
     setDetail(null);
     setDetailError('');
+    setDetailQty(1);
+    setSelectedOptionId('base');
     apiRequest(`/api/store/products/${encodeURIComponent(detailId)}?channel=${encodeURIComponent(channelCode)}`)
       .then((data: any) => {
         if (!alive) return;
@@ -792,22 +808,28 @@ export default function PublicStorefront() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const addToCart = useCallback((product: AnyRecord, qty: number = 1) => {
+  const addToCart = useCallback((product: AnyRecord, qty: number = 1, option: AnyRecord | null = null) => {
     const amount = Math.max(1, Math.min(9999, Math.round(Number(qty) || 1)));
+    const pack = option || {};
     setCart((current) => {
       let next = current;
       for (let i = 0; i < amount; i++) {
         next = addCartLine(next, {
-          productId: product.id, sku: product.sku, name: product.name, price: product.price, quantity: 1,
+          productId: product.id, sku: pack.sku || product.sku, name: pack.name || product.name,
+          price: Number(pack.price ?? product.price ?? 0), quantity: 1,
+          optionId: pack.optionId || 'base', variantId: pack.variantId || null,
+          variantSku: pack.variantSku || pack.sku || null, variantName: pack.variantName || pack.name || null,
+          unitId: pack.unitId || null, unitLabel: pack.unitLabel || null,
+          packLabel: pack.label || pack.packLabel || null,
         }, cartKey);
       }
       return next;
     });
   }, [cartKey]);
-  const changeQuantity = useCallback((productId: string, quantity: number) => {
-    setCart((current) => updateCartQuantity(current, productId, clampQuantity(quantity), cartKey));
+  const changeLineQuantity = useCallback((lineKey: string, quantity: number) => {
+    setCart((current) => updateCartLineByKey(current, lineKey, clampQuantity(quantity), cartKey));
   }, [cartKey]);
-  const removeLine = useCallback((productId: string) => setCart((current) => removeCartLine(current, productId, cartKey)), [cartKey]);
+  const removeLineByKey = useCallback((lineKey: string) => setCart((current) => removeCartLineByKey(current, lineKey, cartKey)), [cartKey]);
   const toggleProductFavorite = useCallback((product: AnyRecord) => setFavorites((current) => toggleFavorite(current, {
     productId: String(product.id ?? product.sku ?? ''),
     sku: textOf(product.sku, locale),
@@ -879,10 +901,13 @@ export default function PublicStorefront() {
     try {
       await apiRequest('/api/store/quotes', { method: 'POST', body: {
         organizationId: quoteOrg, notes: quoteNotes || undefined,
-        lines: [{ productId: quoteProduct.id, quantity: Number(quoteQty), notes: quoteNotes || undefined }],
+        lines: [{
+          productId: quoteProduct.id, quantity: Number(quoteQty), notes: quoteNotes || undefined,
+          variantId: quoteOption?.variantId || undefined, unitId: quoteOption?.unitId || undefined,
+        }],
       }});
       setNotice(locale === 'en' ? 'Price request sent. Our sales team will reply shortly.' : 'تم إرسال طلب السعر — سيرد عليك فريق المبيعات قريباً.');
-      setQuoteProduct(null); setQuoteNotes(''); setQuoteQty('10');
+      setQuoteProduct(null); setQuoteOption(null); setQuoteNotes(''); setQuoteQty('10');
     } catch (e: any) { setNotice(locale === 'en' ? 'Could not send the request: ' + e.message : 'تعذر إرسال الطلب: ' + e.message); }
     finally { setQuoteBusy(false); }
   };
@@ -1172,7 +1197,7 @@ export default function PublicStorefront() {
         {promoTracker}{heading}{body && <p className="ps-muted">{body}</p>}
         <ProductCollection source={source} locale={locale} currency={currency} variant={type === 'product_carousel' ? 'carousel' : 'grid'}
           cart={cart} channelCode={channelCode} favorites={favoriteIds} compareIds={compareIds}
-          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>
+          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={(product: AnyRecord) => openQuote(product)}/>
         {renderCta(config, trackPromoClick)}
       </section>;
     }
@@ -1317,6 +1342,17 @@ export default function PublicStorefront() {
     }
     return null;
   };
+
+  const purchaseOptions = useMemo<AnyRecord[]>(() => {
+    const options = Array.isArray(detail?.purchaseOptions) ? detail.purchaseOptions : [];
+    return options.length ? options : [{
+      optionId: 'base', kind: 'base', variantId: null, unitId: null,
+      sku: detail?.sku || '', name: detail?.name || '', nameEn: detail?.name_en || '',
+      label: detail?.unit || '', price: Number(detail?.price || 0),
+      image: detail?.main_image || '', available: Number(detail?.available || 0),
+    }];
+  }, [detail]);
+  const selectedOption = purchaseOptions.find((option) => option.optionId === selectedOptionId) || purchaseOptions[0];
 
   const displayGroups = useMemo(() => {
     const groups: Record<string, AnyRecord[]> = {};
@@ -1607,7 +1643,7 @@ export default function PublicStorefront() {
           locale={locale} currency={currency} favorite={isFavorite(favorites, item.productId)}
           comparing={isComparing(compare, item.productId)}
           inCart={cart.find((line) => line.productId === item.productId)?.quantity || 0}
-          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>)}</div>
+          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={(product: AnyRecord) => openQuote(product)}/>)}</div>
       </section>}
 
       {!isSection && storeCategories.length > 0 && <section className="ps-block ps-categories" id="ps-sections" aria-label={locale === 'en' ? 'Categories' : 'الأقسام'} style={{ margin: '0 0 24px' }}>
@@ -1870,7 +1906,7 @@ export default function PublicStorefront() {
                 inCart={cart.find((line) => line.productId === product.id)?.quantity || 0}
                 favorite={isFavorite(favorites, String(product.id))} comparing={isComparing(compare, String(product.id))}
                 rating={catalogRatings[String(product.id)]}
-                onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>)}
+                onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={(product: AnyRecord) => openQuote(product)}/>)}
             </div>
               : <p className="ps-empty" role="status">{locale === 'en' ? 'No products match your filters.' : 'لا توجد منتجات تطابق التصفية المحددة.'}</p>}
           {catalog.total > query.limit && <div className="ps-pagination">
@@ -1946,21 +1982,37 @@ export default function PublicStorefront() {
                 </button>)}
               </div>}
             </div>
-            <div><span className="ps-chip">{textOf(detail.category, locale)}</span><small dir="ltr">{textOf(detail.sku, locale)}</small>
+            <div><span className="ps-chip">{textOf(detail.category, locale)}</span><small dir="ltr">{textOf(selectedOption?.sku || detail.sku, locale)}</small>
               {(detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none') && <span className="ps-compliance-badge">
                 {detail.rx_required ? (locale === 'en' ? 'Prescription required' : 'يتطلب وصفة طبية') : (locale === 'en' ? 'Controlled product' : 'منتج مقيد')}
               </span>}
-              <b>{money(detail.price, currency, locale)}</b>
+              <b>{money(selectedOption?.price ?? detail.price, currency, locale)}</b>
               <span>{locale === 'en' ? 'Available' : 'متاح'}: {Number(detail.available || 0).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</span>
               {deliveryText && <span className="ps-delivery"><Package size={14}/>{deliveryText}</span>}
+              {purchaseOptions.length > 1
+                ? <div className="ps-detail-options" role="radiogroup"
+                    aria-label={locale === 'en' ? 'Pack or variant' : 'العبوة أو النسخة'}>
+                    {purchaseOptions.map((option: AnyRecord, index: number) => <button type="button" role="radio"
+                      aria-checked={option.optionId === selectedOption?.optionId} key={option.optionId || `option-${index}`}
+                      className={option.optionId === selectedOption?.optionId ? 'is-active' : ''}
+                      onClick={() => setSelectedOptionId(String(option.optionId || 'base'))}>
+                      <b>{textOf(option.label || option.name, locale) || textOf(detail.name, locale)}</b>
+                      <small dir="ltr">{textOf(option.sku, locale)}</small>
+                      <span>{money(option.price, currency, locale)}</span>
+                    </button>)}
+                  </div>
+                : <p className="ps-detail-pack">{locale === 'en' ? 'Pack' : 'العبوة'}: {textOf(selectedOption?.label, locale) || textOf(detail.unit, locale) || '—'}</p>}
               <div className="ps-detail-actions">
                 <div className="ps-detail-qty">
                   <button type="button" aria-label="-" onClick={() => setDetailQty((q) => Math.max(1, q - 1))}>−</button>
                   <input type="number" min="1" max="9999" value={detailQty} onChange={(e) => setDetailQty(Math.max(1, Math.min(9999, Number(e.target.value) || 1)))} aria-label={locale === 'en' ? 'Quantity' : 'الكمية'}/>
                   <button type="button" aria-label="+" onClick={() => setDetailQty((q) => Math.min(9999, q + 1))}>+</button>
                 </div>
-                <button type="button" className="ps-primary" disabled={Number(detail.available || 0) <= 0 || (detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none')} onClick={() => addToCart(detail, detailQty)}>
+                <button type="button" className="ps-primary" disabled={Number(detail.available || 0) <= 0 || (detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none')} onClick={() => addToCart(detail, detailQty, selectedOption)}>
                   <ShoppingCart size={15}/>{locale === 'en' ? 'Add to cart' : 'أضف إلى السلة'}
+                </button>
+                <button type="button" className="ps-detail-quote" onClick={() => openQuote(detail, selectedOption)}>
+                  <FileText size={15}/>{locale === 'en' ? 'Request a quote' : 'طلب سعر'}
                 </button>
               </div>
               {(detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none') && <span className="ps-rx-note">
@@ -2143,17 +2195,22 @@ export default function PublicStorefront() {
         <div className="ps-drawer-head"><h2>{locale === 'en' ? 'Your cart' : 'سلتك'} ({cartCount})</h2>
           <button type="button" className="ps-close" onClick={() => setCartOpen(false)} aria-label={locale === 'en' ? 'Close cart' : 'إغلاق السلة'}><X size={19}/></button></div>
         {cart.length === 0 && <p className="ps-empty" role="status">{locale === 'en' ? 'Your cart is empty.' : 'سلتك فارغة.'}</p>}
-        <div className="ps-drawer-lines">{cart.map((line) => <div className="ps-drawer-line" key={line.productId}>
-          <div><b>{locale === 'en' && line.name?.length && /[a-zA-Z]/.test(line.name) ? line.name : line.name || line.sku || line.productId}</b>
-            <small dir="ltr">{line.sku || line.productId}</small><span>{money(line.price * line.quantity, currency, locale)}</span></div>
-          <div className="ps-qty">
-            <button type="button" onClick={() => changeQuantity(line.productId, line.quantity - 1)} aria-label={locale === 'en' ? 'Decrease quantity' : 'تقليل الكمية'}>−</button>
-            <input aria-label={locale === 'en' ? 'Quantity' : 'الكمية'} type="number" min={1} max={9999} value={line.quantity}
-              onChange={(event) => changeQuantity(line.productId, Number(event.target.value))}/>
-            <button type="button" onClick={() => changeQuantity(line.productId, line.quantity + 1)} aria-label={locale === 'en' ? 'Increase quantity' : 'زيادة الكمية'}>+</button>
-            <button type="button" className="ps-remove" onClick={() => removeLine(line.productId)} aria-label={locale === 'en' ? 'Remove item' : 'حذف الصنف'}><X size={14}/></button>
-          </div>
-        </div>)}</div>
+        <div className="ps-drawer-lines">{cart.map((line) => {
+          const lineKey = cartLineKey(line);
+          return <div className="ps-drawer-line" key={lineKey}>
+            <div><b>{locale === 'en' && line.name?.length && /[a-zA-Z]/.test(line.name) ? line.name : line.name || line.sku || line.productId}</b>
+              <small dir="ltr">{line.sku || line.productId}</small>
+              {(line.packLabel || line.unitLabel) && <em className="ps-line-pack">{line.packLabel || line.unitLabel}</em>}
+              <span>{money(line.price * line.quantity, currency, locale)}</span></div>
+            <div className="ps-qty">
+              <button type="button" onClick={() => changeLineQuantity(lineKey, line.quantity - 1)} aria-label={locale === 'en' ? 'Decrease quantity' : 'تقليل الكمية'}>−</button>
+              <input aria-label={locale === 'en' ? 'Quantity' : 'الكمية'} type="number" min={1} max={9999} value={line.quantity}
+                onChange={(event) => changeLineQuantity(lineKey, Number(event.target.value))}/>
+              <button type="button" onClick={() => changeLineQuantity(lineKey, line.quantity + 1)} aria-label={locale === 'en' ? 'Increase quantity' : 'زيادة الكمية'}>+</button>
+              <button type="button" className="ps-remove" onClick={() => removeLineByKey(lineKey)} aria-label={locale === 'en' ? 'Remove item' : 'حذف الصنف'}><X size={14}/></button>
+            </div>
+          </div>;
+        })}</div>
         <div className="ps-drawer-foot">
           <div className="ps-subtotal"><span>{locale === 'en' ? 'Subtotal' : 'المجموع'}</span><b>{money(subtotal, currency, locale)}</b></div>
           <button type="button" className="ps-checkout" disabled={!cart.length} onClick={() => { (signedIn ? saveBuyerCart : saveGuestCart)(cart); openCheckout(); }}>
@@ -2166,14 +2223,16 @@ export default function PublicStorefront() {
       </aside>
     </div>}
 
-    {quoteProduct && <div className="ps-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setQuoteProduct(null); }}>
+    {quoteProduct && <div className="ps-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setQuoteProduct(null); setQuoteOption(null); } }}>
       <section className="ps-modal ps-quote-modal" role="dialog" aria-modal="true" aria-label={locale === 'en' ? 'Request a quote' : 'طلب سعر'}>
-        <button type="button" className="ps-close" onClick={() => setQuoteProduct(null)} aria-label={locale === 'en' ? 'Close' : 'إغلاق'}><X size={19}/></button>
+        <button type="button" className="ps-close" onClick={() => { setQuoteProduct(null); setQuoteOption(null); }} aria-label={locale === 'en' ? 'Close' : 'إغلاق'}><X size={19}/></button>
         <h2><FileText size={18}/>{locale === 'en' ? 'Request a quotation' : 'طلب عرض سعر'}</h2>
         <div className="ps-quote-product">
           {normalizeImage(quoteProduct.main_image) && <img src={normalizeImage(quoteProduct.main_image)} alt=""/>}
           <div><b>{locale === 'en' ? textOf(quoteProduct.name_en, 'en') || textOf(quoteProduct.name, locale) : textOf(quoteProduct.name, locale)}</b>
-            <small dir="ltr">{textOf(quoteProduct.sku, locale)}</small></div>
+            <small dir="ltr">{textOf(quoteOption?.sku || quoteProduct.sku, locale)}</small>
+            {(quoteOption?.label || quoteOption?.unitLabel) && <em className="ps-quote-pack">{textOf(quoteOption.label || quoteOption.unitLabel, locale)}</em>}
+          </div>
         </div>
         <div className="ps-quote-form">
           <label><span>{locale === 'en' ? 'Customer organisation' : 'المنشأة الطالبة'}</span>

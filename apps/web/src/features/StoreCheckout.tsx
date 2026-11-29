@@ -50,6 +50,8 @@ const errorText = (error: any, locale: Locale) => {
     INVALID_PHONE: ['أدخل رقم هاتف صحيحاً (أرقام فقط، 6–15 رقماً).', 'Enter a valid phone number (digits only, 6–15).'],
     INVALID_EMAIL: ['أدخل بريداً إلكترونياً صحيحاً أو اتركه فارغاً.', 'Enter a valid email or leave it empty.'],
     INVALID_CHECKOUT: ['تحقق من الحقول المطلوبة ثم أعد المحاولة.', 'Check the required fields and try again.'],
+    VARIANT_NOT_AVAILABLE: ['النسخة المختارة لم تعد متاحة. أعد اختيار العبوة.', 'The selected variant is no longer available. Choose another pack.'],
+    UNIT_NOT_AVAILABLE: ['وحدة البيع المختارة لم تعد متاحة. أعد اختيار العبوة.', 'The selected sales unit is no longer available. Choose another pack.'],
     CHECKOUT_RATE_LIMITED: ['محاولات كثيرة. انتظر قليلاً ثم أعد المحاولة.', 'Too many attempts. Please wait and try again.'],
     RX_AUTHORIZATION_REQUIRED: ['أحد الأصناف يتطلب وصفة طبية أو تفويضاً معتمداً قبل الشراء.', 'One item requires a prescription or approved authorisation before purchase.'],
     REGISTRATION_INVALID: ['أحد الأصناف لديه تسجيل غير ساري، ولا يمكن بيعه.', 'One item has an invalid registration and cannot be sold.'],
@@ -99,6 +101,14 @@ export default function StoreCheckout({locale, currency, channelCode, cart, sign
   const selectedMethod = methods.find((method: any) => method.code === form.paymentMethod) || methods[0] || null;
   const bank = selectedMethod?.details || {};
   const totalQty = cart.reduce((sum, line) => sum + Number(line.quantity || 0), 0);
+  // Pack identity travels with the line. Client prices never do: the server
+  // re-resolves the selected variant/unit before quoting or placing the order.
+  const checkoutLines = useMemo(() => cart.map((line) => ({
+    productId: line.productId,
+    quantity: line.quantity,
+    variantId: line.variantId || undefined,
+    unitId: line.unitId || undefined,
+  })), [cart]);
 
   useEffect(() => {
     let alive = true;
@@ -142,7 +152,7 @@ export default function StoreCheckout({locale, currency, channelCode, cart, sign
           channelCode,
           zoneCode: form.zoneCode,
           couponCode: coupon || undefined,
-          lines: cart.map((line) => ({productId: line.productId, quantity: line.quantity})),
+          lines: checkoutLines,
         },
       }).then((data: any) => { if (alive) setQuote(data); })
         .catch((error: any) => {
@@ -203,7 +213,7 @@ export default function StoreCheckout({locale, currency, channelCode, cart, sign
           paymentMethod: form.paymentMethod,
           locale,
           couponCode: coupon || undefined,
-          lines: cart.map((line) => ({productId: line.productId, quantity: line.quantity})),
+          lines: checkoutLines,
         },
       });
       onPlaced(result.order.orderNo, result.trackingToken || result.order.trackingToken);
@@ -215,8 +225,10 @@ export default function StoreCheckout({locale, currency, channelCode, cart, sign
   };
 
   const summaryLines = quote?.lines || cart.map((line) => ({
-    productId: line.productId, sku: line.sku, name: line.name, image: '',
-    quantity: line.quantity, unitPrice: line.price, lineTotal: line.price * line.quantity,
+    productId: line.productId, sku: line.sku, name: line.name,
+    variantId: line.variantId, variantSku: line.variantSku, variantName: line.variantName,
+    unitId: line.unitId, unitLabel: line.unitLabel, packLabel: line.packLabel,
+    image: '', quantity: line.quantity, unitPrice: line.price, lineTotal: line.price * line.quantity,
   }));
 
   if (loading) {
@@ -339,9 +351,10 @@ export default function StoreCheckout({locale, currency, channelCode, cart, sign
       <aside className="ps-co-summary" aria-label={t('ملخص الطلب', 'Order summary')}>
         <div className="ps-co-summary-head"><h2><ShoppingBag size={17}/>{t('ملخص الطلب', 'Order summary')}</h2><span>{totalQty} {t('قطعة', 'items')}</span></div>
         <div className="ps-co-lines">
-          {summaryLines.map((line: any) => <div className="ps-co-line" key={line.productId}>
+          {summaryLines.map((line: any) => <div className="ps-co-line" key={`${line.productId}|${line.variantId || ''}|${line.unitId || ''}|${line.packLabel || ''}|${line.sku || ''}`}>
             <span className="ps-co-line-img">{imageUrl(line.image) ? <img src={imageUrl(line.image)} alt=""/> : <Package size={18}/>}</span>
             <div className="ps-co-line-body"><b>{locale === 'en' && line.nameEn ? line.nameEn : line.name}</b><small dir="ltr">{line.sku}</small>
+              {(line.packLabel || line.variantName || line.unitLabel) && <em className="ps-co-pack">{line.packLabel || line.variantName || line.unitLabel}</em>}
               <span>{line.quantity} × {money(line.unitPrice, currency, locale)}</span></div>
             <b className="ps-co-line-total">{money(line.lineTotal, currency, locale)}</b>
           </div>)}

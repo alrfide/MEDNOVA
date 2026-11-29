@@ -244,10 +244,21 @@ async function buildPricedLines(client:any, buyerId:string, lines:any[]){
   const priced:any[]=[];
   const priceListId=await defaultChannelPriceListId(client);
   for(const line of lines){
-    let unitPrice=line.unitPrice;let note='manual_price';
+    let unitPrice=line.unitPrice;let note='manual_price';let optionNote='';
+    if(line.variantId||line.unitId){
+      const [variants,units]=await Promise.all([
+        client.query("SELECT id,short_name,name FROM product_variants WHERE id=$1 AND product_id=$2 AND active=true AND status='active'",[line.variantId||null,line.productId]),
+        client.query("SELECT id,unit_label FROM product_units WHERE id=$1 AND product_id=$2 AND allow_sale=true AND conversion_to_base=1",[line.unitId||null,line.productId]),
+      ]);
+      const variant=variants.rows[0]||null;const unit=units.rows[0]||null;
+      if(line.variantId&&!variant)throw Object.assign(new Error('VARIANT_NOT_AVAILABLE'),{status:400});
+      if(line.unitId&&!unit)throw Object.assign(new Error('UNIT_NOT_AVAILABLE'),{status:400});
+      line.productUnitId=unit?.id||line.productUnitId;
+      optionNote=`|${variant?.short_name||variant?.name||unit?.unit_label||'option'}`;
+    }
     if(unitPrice===undefined){const resolved=await resolveSalePrice(client,{productId:line.productId,buyerId,quantity:line.enteredQuantity,priceListId});if(!resolved)throw Object.assign(new Error('PRICE_NOT_CONFIGURED'),{status:400});unitPrice=resolved.unitPrice;note=resolved.source;}
     const offer=await bestOfferDiscount(client,{productId:line.productId,buyerId,quantity:line.enteredQuantity,unitPrice});
-    priced.push({...line,unitPrice,discount:offer.discount,priceNote:offer.discount>0?note+'+offer:'+offer.offerName:note});
+    priced.push({...line,unitPrice,discount:offer.discount,priceNote:(offer.discount>0?note+'+offer:'+offer.offerName:note)+optionNote});
   }
   return priced;
 }
@@ -281,7 +292,7 @@ app.post('/api/db/users/:id/organization',auth,allow('admin'),async(req:any,res:
 app.get('/api/db/store/checkout/warehouses',auth,allow('buyer','admin'),async(_req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const items=(await query('SELECT id,code,name,address FROM warehouses WHERE active=true ORDER BY name')).rows;res.json({items});}catch{res.status(500).json({error:'CHECKOUT_WAREHOUSES_FAILED'});}});
 app.get('/api/db/store/catalog',auth,allow('buyer','admin'),async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const orgId=req.user.role==='buyer'?await buyerOrganizationId({query},String(req.user.sub)):null;const priceListId=await defaultChannelPriceListId({query});const products=(await query("SELECT p.id,p.sku,p.name,p.unit,c.name AS category FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.active=true AND p.status='active' AND p.can_sell=true ORDER BY p.name LIMIT 200")).rows;const items=[];for(const prod of products){const resolved=await resolveSalePrice({query},{productId:prod.id,buyerId:orgId,quantity:1,priceListId});const avail=(await query('SELECT COALESCE(SUM(available),0) AS available FROM vw_sellable_stock_by_product WHERE product_id=$1',[prod.id])).rows[0];items.push({...prod,price:resolved?resolved.unitPrice:null,price_source:resolved?resolved.source:null,available:Number(avail.available)});}res.json({organizationId:orgId,items});}catch{res.status(500).json({error:'STORE_CATALOG_FAILED'});}});
 app.get('/api/db/store/orders',auth,allow('buyer'),async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const orgId=await buyerOrganizationId({query},String(req.user.sub));if(!orgId)return res.status(403).json({error:'BUYER_ORG_NOT_LINKED'});const items=(await query(`SELECT so.id,so.order_no,so.status,so.payment_status,so.created_at,w.name AS warehouse_name,COALESCE((SELECT SUM(quantity*unit_price-discount) FROM sales_order_lines WHERE order_id=so.id),0) AS total FROM sales_orders so JOIN warehouses w ON w.id=so.warehouse_id WHERE so.buyer_id=$1 ORDER BY so.created_at DESC LIMIT 100`,[orgId])).rows;res.json({items});}catch{res.status(500).json({error:'STORE_ORDERS_FAILED'});}});
-const storeOrderSchema=z.object({warehouseId:z.string().uuid(),lines:z.array(z.object({productId:z.string().uuid(),enteredQuantity:z.number().positive()}).strict()).min(1).max(200)}).strict();
+const storeOrderSchema=z.object({warehouseId:z.string().uuid(),lines:z.array(z.object({productId:z.string().uuid(),enteredQuantity:z.number().positive(),variantId:z.string().uuid().optional(),unitId:z.string().uuid().optional()}).strict()).min(1).max(200)}).strict();
 app.post('/api/db/store/orders',auth,allow('buyer'),async(req:any,res:any)=>{
  if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});
  const parsed=storeOrderSchema.safeParse(req.body);

@@ -319,7 +319,7 @@ export function registerStorefrontRoutes({ app, query }) {
   };
 
   const productSelect = `SELECT p.id,p.sku,p.name,p.name_en,p.main_image,c.name AS category,c.id AS category_id,
-    p.product_type,p.brand,p.manufacturer,p.origin_country,p.color,p.size_label,p.material,
+    p.unit,p.pack_size,p.product_type,p.brand,p.manufacturer,p.origin_country,p.color,p.size_label,p.material,
     p.rx_required,p.controlled_schedule,p.registration_status,p.registration_no,p.device_class,p.udi_di,p.warnings,
     pr.code AS profile_code,COALESCE(${basePriceExpr},0) AS price,COALESCE(stock.available,0) AS available
     FROM products p
@@ -493,6 +493,58 @@ export function registerStorefrontRoutes({ app, query }) {
   app.get('/api/store/search', guarded(async (req, res) => catalogResponse(req, res, 'relevance')));
   app.get('/api/store/products', guarded(async (req, res) => catalogResponse(req, res, 'name')));
 
+  // Purchasable presentations of one already-published, compliant product.
+  // These are selection metadata only: stock is still checked by product id in
+  // the checkout service, and the pricing engine remains authoritative. Only
+  // active variants with an explicit price and sale units that convert 1:1 to
+  // the base unit are exposed, so choosing an option never changes quantities.
+  const purchaseOptionsFor = async (productId, item) => {
+    const [variants, units, packValue] = await Promise.all([
+      query(`SELECT id,sku,name,name_en,short_name,image_url,sale_price
+        FROM product_variants
+        WHERE product_id=$1 AND active=true AND status='active'
+          AND sale_price IS NOT NULL AND sale_price>=0
+        ORDER BY short_name NULLS LAST,name,sku LIMIT 20`, [productId]),
+      query(`SELECT id,unit_code,unit_label,is_base_unit,conversion_to_base
+        FROM product_units
+        WHERE product_id=$1 AND allow_sale=true AND conversion_to_base=1
+        ORDER BY is_base_unit DESC,unit_code LIMIT 20`, [productId]),
+      query(`SELECT COALESCE(NULLIF(btrim(value_label),''),NULLIF(btrim(value#>>'{}'),'')) AS label
+        FROM product_profile_values
+        WHERE product_id=$1 AND upper(field_code)='PACK' LIMIT 1`, [productId]),
+    ]);
+    const saleUnits = units.rows;
+    const baseUnit = saleUnits.find((row) => row.is_base_unit) || saleUnits[0] || null;
+    const packLabel = String(packValue.rows[0]?.label || '').trim();
+    const options = [{
+      optionId: 'base', kind: 'base', variantId: null, unitId: baseUnit?.id || null,
+      sku: item.sku, name: item.name, nameEn: item.name_en,
+      label: packLabel || baseUnit?.unit_label || item.unit || (item.pack_size > 1 ? `×${item.pack_size}` : ''),
+      price: Number(item.price || 0), image: item.main_image || '',
+      available: Number(item.available || 0),
+    }];
+    for (const variant of variants.rows) {
+      options.push({
+        optionId: `variant:${variant.id}`, kind: 'variant', variantId: variant.id, unitId: baseUnit?.id || null,
+        sku: variant.sku, name: variant.name || item.name, nameEn: variant.name_en || item.name_en,
+        label: variant.short_name || variant.name || item.name,
+        price: Number(variant.sale_price), image: variant.image_url || item.main_image || '',
+        available: Number(item.available || 0),
+      });
+    }
+    for (const unit of saleUnits) {
+      if (unit.id === baseUnit?.id) continue;
+      options.push({
+        optionId: `unit:${unit.id}`, kind: 'unit', variantId: null, unitId: unit.id,
+        sku: item.sku, name: item.name, nameEn: item.name_en,
+        label: unit.unit_label || unit.unit_code,
+        price: Number(item.price || 0), image: item.main_image || '',
+        available: Number(item.available || 0),
+      });
+    }
+    return options.slice(0, 25);
+  };
+
   app.get('/api/store/products/:id', guarded(async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return fail(res, 400, 'INVALID_ID');
     const channel = await channelFor(req);
@@ -519,6 +571,7 @@ export function registerStorefrontRoutes({ app, query }) {
     // override a general module with the same code.
     const contentModules = await publishedModules(query, req.params.id, channel?.id);
     const [item] = await applyChannelPrices(channel, [row]);
-    res.json({ item: { ...item, display, customAttributes, documents, contentModules }, channel: publicChannel(channel) });
+    const purchaseOptions = await purchaseOptionsFor(req.params.id, item);
+    res.json({ item: { ...item, display, customAttributes, documents, contentModules, purchaseOptions }, channel: publicChannel(channel) });
   }));
 }

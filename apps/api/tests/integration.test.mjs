@@ -965,6 +965,90 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.ok(adminAggregate.data.summary.some((row) => row.event_type === 'product_view'));
     });
 
+    await t.test('Phase 4.2 selections flow from public options into quotes and orders', async () => {
+      const found = (await db.query(`SELECT p.id AS product_id,p.sku,v.id AS variant_id,v.sku AS variant_sku,v.sale_price
+        FROM products p JOIN product_variants v ON v.product_id=p.id
+        LEFT JOIN vw_sellable_stock_by_product s ON s.product_id=p.id
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true
+          AND v.active=true AND v.status='active' AND v.sale_price>0
+          AND COALESCE(s.available,0)>0
+          AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)
+        ORDER BY p.sku,v.id LIMIT 1`)).rows[0];
+      assert.ok(found, 'no published product with an active priced variant');
+      const { product_id: productId, variant_id: variantId, variant_sku: variantSku } = found;
+
+      const detail = await call(`/api/store/products/${productId}?channel=WEB`);
+      assert.equal(detail.status, 200, JSON.stringify(detail.data));
+      const options = detail.data.item.purchaseOptions;
+      assert.ok(Array.isArray(options) && options.length >= 2, 'public detail must expose purchasable options');
+      const variantOption = options.find((option) => option.variantId === variantId);
+      assert.ok(variantOption, 'the active variant is missing from public options');
+      assert.equal(Number(variantOption.price), Number(found.sale_price), 'option price must come from the server');
+
+      const quoted = await call('/api/store/checkout/quote', {
+        method: 'POST',
+        body: { channelCode: 'WEB', zoneCode: 'SANAA_CITY', lines: [{ productId, quantity: 1, variantId }] },
+      });
+      assert.equal(quoted.status, 200, JSON.stringify(quoted.data));
+      const quotedLine = quoted.data.lines.find((line) => line.productId === productId);
+      assert.equal(quotedLine.variantId, variantId, 'quote must echo the validated variant');
+      assert.equal(quotedLine.variantSku, variantSku, 'quote must carry the variant SKU');
+      assert.ok(Number(quotedLine.unitPrice) > 0, 'quote must be priced server-side');
+
+      const rejected = await call('/api/store/checkout/quote', {
+        method: 'POST',
+        body: { channelCode: 'WEB', zoneCode: 'SANAA_CITY', lines: [{ productId, quantity: 1, variantId: randomUUID() }] },
+      });
+      assert.equal(rejected.status, 409, 'an invalid variant must be rejected');
+      assert.equal(rejected.data.error, 'VARIANT_NOT_AVAILABLE');
+
+      const org = (await db.query(`SELECT id FROM organizations WHERE active=true
+        AND type IN ('pharmacy','hospital','clinic','medical_center','distributor','other') ORDER BY name LIMIT 1`)).rows[0];
+      assert.ok(org, 'no active quotation organisation');
+      const guestCsrf = randomUUID().replace(/-/g, '');
+      const guestSession = { cookie: `mednova_csrf=${guestCsrf}`, csrf: guestCsrf };
+      const rfq = await call('/api/store/quotes', {
+        method: 'POST', session: guestSession,
+        body: { organizationId: org.id, lines: [{ productId, quantity: 2, variantId }] },
+      });
+      assert.equal(rfq.status, 201, JSON.stringify(rfq.data));
+      cleanup(() => db.query('DELETE FROM quote_request_lines WHERE request_id=$1', [rfq.data.quote.id]));
+      cleanup(() => db.query('DELETE FROM quote_requests WHERE id=$1', [rfq.data.quote.id]));
+      const stored = (await db.query(`SELECT variant_id,variant_sku,pack_label FROM quote_request_lines WHERE request_id=$1`, [rfq.data.quote.id])).rows[0];
+      assert.equal(stored.variant_id, variantId, 'quote request must persist the chosen variant');
+      assert.equal(stored.variant_sku, variantSku, 'quote request must persist the variant SKU');
+      assert.ok(stored.pack_label, 'quote request must persist a readable pack label');
+
+      const idem = `P42-${suffix}`;
+      const placed = await call('/api/store/checkout', {
+        method: 'POST',
+        idem,
+        body: {
+          channelCode: 'WEB', zoneCode: 'SANAA_CITY',
+          lines: [{ productId, quantity: 1, variantId }],
+          customerName: 'Phase 4.2 Test', customerPhone: '770000123',
+          city: 'صنعاء', address: 'Test address for pack selection',
+          paymentMethod: 'cash_on_delivery', locale: 'en',
+        },
+      });
+      assert.equal(placed.status, 201, JSON.stringify(placed.data));
+      const orderId = placed.data.order.id;
+      cleanup(() => db.query('DELETE FROM store_order_lines WHERE order_id=$1', [orderId]));
+      cleanup(() => db.query('DELETE FROM store_order_events WHERE order_id=$1', [orderId]));
+      cleanup(() => db.query('DELETE FROM store_orders WHERE id=$1', [orderId]));
+      cleanup(() => db.query('DELETE FROM idempotency_keys WHERE key=$1', [idem]));
+      const orderLine = placed.data.order.lines.find((line) => line.productId === productId);
+      assert.equal(orderLine.variantId, variantId, 'placed order must persist the chosen variant');
+      assert.equal(orderLine.variantSku, variantSku, 'placed order must persist the variant SKU');
+      assert.ok(orderLine.packLabel, 'placed order must expose a readable pack label');
+
+      const tracked = await call(`/api/store/orders/${encodeURIComponent(placed.data.order.orderNo)}?token=${encodeURIComponent(placed.data.trackingToken)}`);
+      assert.equal(tracked.status, 200, JSON.stringify(tracked.data));
+      const trackedLine = tracked.data.order.lines.find((line) => line.productId === productId);
+      assert.equal(trackedLine.variantId, variantId, 'guest tracking must return the selected variant');
+      assert.ok(trackedLine.packLabel, 'guest tracking must return the pack label');
+    });
+
     await t.test('invalid preview tokens are rate limited per caller', async () => {
       const headers = { 'X-Test-Client': `limit-${suffix.toLowerCase()}` };
       let last;

@@ -22,6 +22,7 @@ export function registerQuoteRoutes({ app, auth, allow, query, withTransaction }
     COALESCE((SELECT SUM(l.quantity*COALESCE(l.quoted_unit_price,0)) FROM quote_request_lines l WHERE l.request_id=q.id),0) AS total
     FROM quote_requests q JOIN organizations o ON o.id=q.organization_id`;
   const linesOf = async (id) => (await query(`SELECT l.id,l.quantity,l.quoted_unit_price,l.notes,
+    l.variant_id,l.variant_sku,l.variant_name,l.unit_id,l.unit_label,l.pack_label,
     p.id AS product_id,p.sku,p.name AS product_name,p.main_image
     FROM quote_request_lines l JOIN products p ON p.id=l.product_id WHERE l.request_id=$1 ORDER BY p.name`, [id])).rows;
   const one = async (id, res) => {
@@ -46,7 +47,11 @@ export function registerQuoteRoutes({ app, auth, allow, query, withTransaction }
     const schema = z.object({
       organizationId: uuid,
       notes: z.string().trim().max(2000).optional(),
-      lines: z.array(z.object({ productId: uuid, quantity: z.number().positive().max(100000), notes: z.string().max(500).optional() })).min(1).max(20),
+      lines: z.array(z.object({
+        productId: uuid, quantity: z.number().positive().max(100000),
+        variantId: uuid.optional(), unitId: uuid.optional(),
+        notes: z.string().max(500).optional(),
+      })).min(1).max(20),
     }).strict();
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return fail(res, 400, 'INVALID_QUOTE_REQUEST');
@@ -61,14 +66,45 @@ export function registerQuoteRoutes({ app, auth, allow, query, withTransaction }
         const header = (await client.query(`INSERT INTO quote_requests(request_no,organization_id,notes)
           VALUES($1,$2,$3) RETURNING id,request_no,status`, [requestNo(), organizationId, notes || null])).rows[0];
         for (const line of lines) {
-          await client.query('INSERT INTO quote_request_lines(request_id,product_id,quantity,notes) VALUES($1,$2,$3,$4)',
-            [header.id, line.productId, line.quantity, line.notes || null]);
+          // A selected pack is validated against the same sellable projections
+          // used by the public product detail. No price is accepted from the
+          // browser; the sales team quotes the stored line afterwards.
+          let option = { variantId: null, variantSku: null, variantName: null, unitId: null, unitLabel: null, packLabel: null };
+          if (line.variantId || line.unitId) {
+            const [variants, units] = await Promise.all([
+              client.query(`SELECT id,sku,name,short_name FROM product_variants
+                WHERE id=$1 AND product_id=$2 AND active=true AND status='active'`, [line.variantId || null, line.productId]),
+              client.query(`SELECT id,unit_code,unit_label FROM product_units
+                WHERE id=$1 AND product_id=$2 AND allow_sale=true AND conversion_to_base=1`, [line.unitId || null, line.productId]),
+            ]);
+            const variant = variants.rows[0] || null;
+            const unit = units.rows[0] || null;
+            if (line.variantId && !variant) throw Object.assign(new Error('VARIANT_NOT_AVAILABLE'), { status: 400 });
+            if (line.unitId && !unit) throw Object.assign(new Error('UNIT_NOT_AVAILABLE'), { status: 400 });
+            option = {
+              variantId: variant?.id || null,
+              variantSku: variant?.sku || null,
+              variantName: variant?.name || null,
+              unitId: unit?.id || null,
+              unitLabel: unit?.unit_label || null,
+              packLabel: variant?.short_name || variant?.name || unit?.unit_label || null,
+            };
+          }
+          await client.query(`INSERT INTO quote_request_lines
+            (request_id,product_id,quantity,notes,variant_id,variant_sku,variant_name,unit_id,unit_label,pack_label)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [
+            header.id, line.productId, line.quantity, line.notes || null,
+            option.variantId, option.variantSku, option.variantName,
+            option.unitId, option.unitLabel, option.packLabel,
+          ]);
         }
         return header;
       });
       audit(req.user?.sub, 'quote_requested', 'quote_request', created.id, { requestNo: created.request_no, lines: lines.length });
       res.status(201).json({ quote: created });
-    } catch { fail(res, 500, 'QUOTE_CREATE_FAILED'); }
+    } catch (e) {
+      fail(res, Number(e?.status) || 500, e?.status ? e.message : 'QUOTE_CREATE_FAILED');
+    }
   });
 
   // Back office: full list and detail.
@@ -171,6 +207,8 @@ export function registerQuoteRoutes({ app, auth, allow, query, withTransaction }
           lines: item.lines.map((line) => ({
             productId: line.product_id, enteredQuantity: Number(line.quantity),
             unitPrice: Number(line.quoted_unit_price || 0),
+            productUnitId: line.unit_id || undefined,
+            priceNote: `quote:${item.request_no}${line.pack_label ? `|${line.pack_label}` : ''}`,
           })),
         });
         await client.query(`UPDATE quote_requests SET status='converted',sales_order_id=$2,updated_at=now() WHERE id=$1`, [item.id, header.id]);

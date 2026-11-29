@@ -213,9 +213,10 @@ export default function StoreOrder({locale, currency, orderNo, token, onBack, on
       <section className="ps-co-card ps-order-items">
         <div className="ps-co-card-head"><span className="ps-co-step"><ShoppingBag size={16}/></span><div><h2>{t('أصناف الطلب', 'Order items')}</h2><p>{order.lines?.length || 0} {t('صنف', 'items')}</p></div></div>
         <div className="ps-co-lines">
-          {(order.lines || []).map((line: any) => <div className="ps-co-line" key={line.productId + line.sku}>
+          {(order.lines || []).map((line: any) => <div className="ps-co-line" key={`${line.productId}|${line.variantId || ''}|${line.unitId || ''}|${line.packLabel || ''}|${line.sku || ''}`}>
             <span className="ps-co-line-img">{imageUrl(line.image) ? <img src={imageUrl(line.image)} alt=""/> : <Package size={18}/>}</span>
             <div className="ps-co-line-body"><b>{locale === 'en' && line.nameEn ? line.nameEn : line.name}</b><small dir="ltr">{line.sku}</small>
+              {(line.packLabel || line.variantName || line.unitLabel) && <em className="ps-co-pack">{line.packLabel || line.variantName || line.unitLabel}</em>}
               <span>{line.quantity} × {money(line.unitPrice, order.currency || currency, locale)}</span></div>
             <b className="ps-co-line-total">{money(line.lineTotal, order.currency || currency, locale)}</b>
           </div>)}

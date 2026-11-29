@@ -86,6 +86,10 @@ export default function StoreAccount({locale, currency, signedIn, onBack, onOpen
       const result: any = await apiRequest(`/api/store/orders/${encodeURIComponent(order.orderNo)}${order.trackingToken ? `?token=${encodeURIComponent(order.trackingToken)}` : ''}`);
       const lines = (result.order?.lines || []).map((line: any) => ({
         productId: line.productId, sku: line.sku, name: line.name, price: line.unitPrice, quantity: line.quantity,
+        optionId: line.variantId ? `variant:${line.variantId}` : line.unitId ? `unit:${line.unitId}` : 'base',
+        variantId: line.variantId || undefined, variantSku: line.variantSku || undefined,
+        variantName: line.variantName || undefined, unitId: line.unitId || undefined,
+        unitLabel: line.unitLabel || undefined, packLabel: line.packLabel || undefined,
       }));
       if (lines.length) onReorder(lines);
     } catch {

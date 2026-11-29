@@ -88,9 +88,9 @@ export default function QuoteWorkspace({ notify, buyer }: { notify: Notify; buye
     {selected && <div style={{ marginTop: 16 }}>
       <div className="section-head"><div><h3>تفاصيل الطلب {selected.request_no}</h3><p>{selected.organization_name} · {LABELS[selected.status] || selected.status}</p></div></div>
       {selected.notes && <p className="muted">ملاحظات العميل: {selected.notes}</p>}
-      <div className="table-wrap"><table><thead><tr><th>المنتج</th><th>SKU</th><th>الكمية</th><th>سعر الوحدة المعروض</th></tr></thead><tbody>
+      <div className="table-wrap"><table><thead><tr><th>المنتج</th><th>SKU</th><th>العبوة</th><th>الكمية</th><th>سعر الوحدة المعروض</th></tr></thead><tbody>
         {(selected.lines || []).map((l: Row) => <tr key={l.id}>
-          <td>{l.product_name}</td><td dir="ltr">{l.sku}</td><td>{n(l.quantity)}</td>
+          <td>{l.product_name}</td><td dir="ltr">{l.sku}</td><td>{l.pack_label || l.variant_sku || l.unit_label || '—'}</td><td>{n(l.quantity)}</td>
           <td>{buyer || selected.status !== 'requested'
             ? n(l.quoted_unit_price)
             : <input type="number" min="0" step="0.01" value={prices[l.id] ?? ''} onChange={(e) => setPrices({ ...prices, [l.id]: e.target.value })} style={{ width: 120 }}/>}</td>

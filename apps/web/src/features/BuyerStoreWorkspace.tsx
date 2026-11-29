@@ -3,7 +3,7 @@ import {CreditCard, Plus, RefreshCw} from 'lucide-react';
 import {apiRequest} from '../api/client.mjs';
 import {
   clampQuantity, consumeGuestCartIntoBuyerCart, loadBuyerCart, mergeCartLines, saveBuyerCart,
-  updateCartQuantity, removeCartLine,
+  cartLineKey, updateCartLineByKey, removeCartLineByKey,
 } from '../cart/guestCart.mjs';
 import type {CartLine} from '../cart/guestCart.mjs';
 
@@ -54,7 +54,10 @@ export default function BuyerStoreWorkspace({notify}:{notify:(s:string)=>void}) 
 
   const checkout = async () => {
     const lines = cart.filter((line) => line.quantity > 0)
-      .map((line) => ({productId: line.productId, enteredQuantity: line.quantity}));
+      .map((line) => ({
+        productId: line.productId, enteredQuantity: line.quantity,
+        variantId: line.variantId || undefined, unitId: line.unitId || undefined,
+      }));
     if (!lines.length) { notify('السلة فارغة'); return; }
     try {
       const response: any = await apiRequest('/api/db/store/orders', {method: 'POST', body: {warehouseId: whId, lines}});
@@ -109,13 +112,17 @@ export default function BuyerStoreWorkspace({notify}:{notify:(s:string)=>void}) 
     {cartLines.length > 0 && <section className="card cart-panel"><div className="section-head"><div><h2>سلة المنشأة</h2><p>طلب حقيقي يدخل دورة المبيعات: تأكيد وحجز مخزون ثم صرف.</p></div>
       <label>مستودع الصرف<select value={whId} onChange={(event) => setWhId(event.target.value)}>{srv.warehouses.map((warehouse: any) => <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}</select></label>
       <button className="primary" onClick={() => void checkout()}>إرسال الطلب للخادم</button></div>
-      <div className="cart-lines">{cartLines.map((line) => <div className="cart-line" key={line.productId}>
-        <span>{line.name}</span><span>{line.quantity} × {Number(line.price || 0).toFixed(2)} ر.ي</span>
-        <button className="ghost" aria-label="تقليل الكمية" onClick={() => setCart((current) => updateCartQuantity(current, line.productId, line.quantity - 1))}>−</button>
-        <button className="add" aria-label="زيادة الكمية" disabled={line.quantity >= 9999}
-          onClick={() => setCart((current) => updateCartQuantity(current, line.productId, clampQuantity(line.quantity + 1)))}>+</button>
-        <button className="ghost" aria-label="حذف الصنف" onClick={() => setCart((current) => removeCartLine(current, line.productId))}>×</button>
-      </div>)}</div>
+      <div className="cart-lines">{cartLines.map((line) => {
+        const lineKey = cartLineKey(line);
+        return <div className="cart-line" key={lineKey}>
+          <span>{line.name}{(line.packLabel || line.unitLabel || line.variantName) && <em className="cart-pack">{line.packLabel || line.unitLabel || line.variantName}</em>}</span>
+          <span>{line.quantity} × {Number(line.price || 0).toFixed(2)} ر.ي</span>
+          <button className="ghost" aria-label="تقليل الكمية" onClick={() => setCart((current) => updateCartLineByKey(current, lineKey, line.quantity - 1))}>−</button>
+          <button className="add" aria-label="زيادة الكمية" disabled={line.quantity >= 9999}
+            onClick={() => setCart((current) => updateCartLineByKey(current, lineKey, clampQuantity(line.quantity + 1)))}>+</button>
+          <button className="ghost" aria-label="حذف الصنف" onClick={() => setCart((current) => removeCartLineByKey(current, lineKey))}>×</button>
+        </div>;
+      })}</div>
       <div className="cart-total">الإجمالي قبل عروض الخادم: <b>{cartTotal.toFixed(2)} ر.ي</b></div>
     </section>}
     <section className="card payment-panel"><div className="section-head"><div><h2>الدفع وحالة الطلب</h2>

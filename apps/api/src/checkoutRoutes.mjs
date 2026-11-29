@@ -1,7 +1,7 @@
 // Storefront checkout: public quote/order endpoints, guest tracking, saved
 // addresses and the admin queue that feeds the existing quote-to-delivery flow.
 // Every price, stock check and coupon decision is recalculated here; the
-// browser cart is only a list of product ids and quantities.
+// browser cart only carries product ids, quantities and option ids, never prices.
 import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { resolveSalePrice, bestOfferDiscount, defaultChannelPriceListId } from './services/pricingEngine.mjs';
@@ -155,6 +155,20 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
         EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id) AS noncompliant
       FROM products p WHERE p.id = ANY($1::uuid[])`, [ids])).rows;
     const byId = new Map(rows.map((row) => [String(row.id), row]));
+    // Pack selection is resolved from published product data on the server.
+    // Stock and compliance stay product-level; these rows only identify and
+    // price the presentation the buyer chose.
+    const [variantRows, unitRows] = await Promise.all([
+      client.query(`SELECT id,product_id,sku,name,name_en,short_name,image_url,sale_price
+        FROM product_variants
+        WHERE product_id=ANY($1::uuid[]) AND active=true AND status='active'
+          AND sale_price IS NOT NULL AND sale_price>=0`, [ids]),
+      client.query(`SELECT id,product_id,unit_code,unit_label,is_base_unit,conversion_to_base
+        FROM product_units
+        WHERE product_id=ANY($1::uuid[]) AND allow_sale=true AND conversion_to_base=1`, [ids]),
+    ]);
+    const variantById = new Map(variantRows.rows.map((row) => [String(row.id), row]));
+    const unitById = new Map(unitRows.rows.map((row) => [String(row.id), row]));
     const priceListId = channel?.price_list_id || await defaultChannelPriceListId(client);
     const priced = [];
     for (const line of requested) {
@@ -169,6 +183,14 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
       if (product.noncompliant) {
         throw Object.assign(new Error('PRODUCT_NOT_COMPLIANT'), { status: 409, productId: line.productId });
       }
+      const selectedVariant = line.variantId ? variantById.get(String(line.variantId)) : null;
+      if (line.variantId && (!selectedVariant || String(selectedVariant.product_id) !== String(product.id))) {
+        throw Object.assign(new Error('VARIANT_NOT_AVAILABLE'), { status: 409, productId: line.productId });
+      }
+      const selectedUnit = line.unitId ? unitById.get(String(line.unitId)) : null;
+      if (line.unitId && (!selectedUnit || String(selectedUnit.product_id) !== String(product.id))) {
+        throw Object.assign(new Error('UNIT_NOT_AVAILABLE'), { status: 409, productId: line.productId });
+      }
       const available = Number(product.available || 0);
       if (available < quantity) {
         throw Object.assign(new Error('INSUFFICIENT_STOCK'), { status: 409, productId: line.productId, available });
@@ -177,23 +199,37 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
         productId: product.id, buyerId, quantity, priceListId,
       });
       if (!resolved) throw Object.assign(new Error('PRICE_NOT_CONFIGURED'), { status: 409, productId: line.productId });
-      const unitPrice = round(resolved.unitPrice);
+      // An explicit, active variant price is used only at the base/legacy tier
+      // of the shared pricing engine. Organisation, quantity-tier and channel
+      // prices keep their existing priority, so pack selection never bypasses
+      // negotiated pricing.
+      const variantPrice = selectedVariant ? Number(selectedVariant.sale_price) : null;
+      const useVariantPrice = Boolean(selectedVariant)
+        && ['base_price', 'legacy_price'].includes(String(resolved.source))
+        && Number.isFinite(variantPrice) && variantPrice > 0;
+      const unitPrice = round(useVariantPrice ? variantPrice : resolved.unitPrice);
       const offer = await bestOfferDiscount(client, {
         productId: product.id, buyerId, quantity, unitPrice,
       });
       const lineTotal = round(Math.max(0, unitPrice * quantity - Number(offer.discount || 0)));
       priced.push({
         productId: product.id,
-        sku: product.sku,
-        name: product.name,
-        nameEn: product.name_en,
-        image: product.main_image,
+        sku: selectedVariant?.sku || product.sku,
+        name: selectedVariant?.name || product.name,
+        nameEn: selectedVariant?.name_en || product.name_en,
+        image: selectedVariant?.image_url || product.main_image,
+        variantId: selectedVariant?.id || null,
+        variantSku: selectedVariant?.sku || null,
+        variantName: selectedVariant?.name || null,
+        unitId: selectedUnit?.id || null,
+        unitLabel: selectedUnit?.unit_label || null,
+        packLabel: selectedVariant?.short_name || selectedUnit?.unit_label || null,
         quantity,
         available,
         unitPrice,
         discount: round(offer.discount || 0),
         offerName: offer.offerName || '',
-        priceSource: resolved.source,
+        priceSource: useVariantPrice ? 'variant_price' : resolved.source,
         lineTotal,
       });
     }
@@ -247,6 +283,12 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
       name: line.name,
       nameEn: line.name_en,
       image: line.image,
+      variantId: line.variant_id || null,
+      variantSku: line.variant_sku || null,
+      variantName: line.variant_name || null,
+      unitId: line.unit_id || null,
+      unitLabel: line.unit_label || null,
+      packLabel: line.pack_label || line.unit_label || line.variant_name || null,
       unitPrice: Number(line.unit_price),
       quantity: Number(line.quantity),
       lineTotal: Number(line.line_total),
@@ -305,6 +347,8 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
     lines: z.array(z.object({
       productId: z.string().uuid(),
       quantity: z.number().int().positive().max(9999),
+      variantId: z.string().uuid().optional(),
+      unitId: z.string().uuid().optional(),
     }).strict()).min(1).max(50),
   }).strict();
 
@@ -413,10 +457,13 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
         const lines = [];
         for (const line of quote.lines) {
           const inserted = (await client.query(`INSERT INTO store_order_lines
-            (order_id,product_id,sku,name,name_en,image,unit_price,quantity,line_total)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`, [
+            (order_id,product_id,sku,name,name_en,image,unit_price,quantity,line_total,
+             variant_id,variant_sku,variant_name,unit_id,unit_label,pack_label)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`, [
             header.id, line.productId, line.sku, line.name, line.nameEn || null, line.image || null,
             line.unitPrice, line.quantity, line.lineTotal,
+            line.variantId || null, line.variantSku || null, line.variantName || null,
+            line.unitId || null, line.unitLabel || null, line.packLabel || null,
           ])).rows[0];
           lines.push(inserted);
         }
@@ -699,7 +746,7 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
           enteredQuantity: Number(line.quantity),
           unitPrice: Number(line.unit_price),
           discount: round(Math.max(0, Number(line.unit_price) * Number(line.quantity) - Number(line.line_total))),
-          priceNote: `store:${order.order_no}`,
+          priceNote: `store:${order.order_no}${line.variant_sku || line.pack_label || line.unit_label ? `|${line.variant_sku || line.pack_label || line.unit_label}` : ''}`,
         })),
       });
       await client.query('UPDATE store_orders SET sales_order_id=$2,updated_at=now() WHERE id=$1', [order.id, sales.id]);

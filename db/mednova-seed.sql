@@ -1637,6 +1637,12 @@ CREATE TABLE public.quote_request_lines (
     quantity numeric(14,3) NOT NULL,
     quoted_unit_price numeric(14,2),
     notes text,
+    variant_id uuid,
+    variant_sku text,
+    variant_name text,
+    unit_id uuid,
+    unit_label text,
+    pack_label text,
     CONSTRAINT quote_request_lines_quantity_check CHECK ((quantity > (0)::numeric))
 );
 
@@ -2016,6 +2022,12 @@ CREATE TABLE public.store_order_lines (
     quantity numeric(14,3) NOT NULL,
     line_total numeric(14,2) NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    variant_id uuid,
+    variant_sku text,
+    variant_name text,
+    unit_id uuid,
+    unit_label text,
+    pack_label text,
     CONSTRAINT store_order_lines_line_total_check CHECK ((line_total >= (0)::numeric)),
     CONSTRAINT store_order_lines_quantity_check CHECK ((quantity > (0)::numeric)),
     CONSTRAINT store_order_lines_unit_price_check CHECK ((unit_price >= (0)::numeric))
@@ -10388,8 +10400,8 @@ COPY public.purchase_orders (id, order_no, supplier_id, warehouse_id, status, cu
 -- Data for Name: quote_request_lines; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.quote_request_lines (id, request_id, product_id, quantity, quoted_unit_price, notes) FROM stdin;
-411365fd-233c-45c3-82a6-84802dc47376	ba11bed5-dab5-41ed-b305-43bd47272b01	5ab0d8ab-71bb-4897-b37c-606145524ca7	10.000	\N	\N
+COPY public.quote_request_lines (id, request_id, product_id, quantity, quoted_unit_price, notes, variant_id, variant_sku, variant_name, unit_id, unit_label, pack_label) FROM stdin;
+411365fd-233c-45c3-82a6-84802dc47376	ba11bed5-dab5-41ed-b305-43bd47272b01	5ab0d8ab-71bb-4897-b37c-606145524ca7	10.000	\N	\N	\N	\N	\N	\N	\N	\N
 \.
 
 
@@ -10894,6 +10906,7 @@ COPY public.schema_migrations (version, applied_at, checksum) FROM stdin;
 034_store_checkout_and_orders	2026-11-29 16:55:45.44932+03	deb0c4854943ae053044aaa7c2c5bd84ae9ca22951a69544a84e3da7a914c780
 036_store_support_center	2026-11-29 19:12:20.555266+03	f38f4cda59ad48cb8e2fd64ec2bd3b0e04a165af2fe77ec49db49f263ef8a496
 037_storefront_rls_hardening	2026-11-29 22:55:45.606318+03	79699740525733bae30f4156f67a97908a89b27306829d36df50ad8d95be79c1
+038_store_order_pack_selection	2026-11-30 09:15:00+03	b53dfcb22161b75fcfd5792f172215c59fca97fb09163259438c652232395978
 \.
 
 
@@ -11385,7 +11398,7 @@ COPY public.store_order_events (id, order_id, status, note, actor_id, created_at
 -- Data for Name: store_order_lines; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.store_order_lines (id, order_id, product_id, sku, name, name_en, image, unit_price, quantity, line_total, created_at) FROM stdin;
+COPY public.store_order_lines (id, order_id, product_id, sku, name, name_en, image, unit_price, quantity, line_total, created_at, variant_id, variant_sku, variant_name, unit_id, unit_label, pack_label) FROM stdin;
 \.
 
 
@@ -13650,6 +13663,13 @@ CREATE INDEX idx_store_order_lines_order ON public.store_order_lines USING btree
 
 
 --
+-- Name: idx_store_order_lines_variant; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_store_order_lines_variant ON public.store_order_lines USING btree (variant_id) WHERE (variant_id IS NOT NULL);
+
+
+--
 -- Name: idx_store_orders_phone; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -14918,6 +14938,22 @@ ALTER TABLE ONLY public.quote_request_lines
 
 
 --
+-- Name: quote_request_lines quote_request_lines_variant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.quote_request_lines
+    ADD CONSTRAINT quote_request_lines_variant_id_fkey FOREIGN KEY (variant_id) REFERENCES public.product_variants(id) ON DELETE SET NULL;
+
+
+--
+-- Name: quote_request_lines quote_request_lines_unit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.quote_request_lines
+    ADD CONSTRAINT quote_request_lines_unit_id_fkey FOREIGN KEY (unit_id) REFERENCES public.product_units(id) ON DELETE SET NULL;
+
+
+--
 -- Name: quote_request_lines quote_request_lines_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -15283,6 +15319,22 @@ ALTER TABLE ONLY public.store_order_lines
 
 ALTER TABLE ONLY public.store_order_lines
     ADD CONSTRAINT store_order_lines_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE SET NULL;
+
+
+--
+-- Name: store_order_lines store_order_lines_variant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.store_order_lines
+    ADD CONSTRAINT store_order_lines_variant_id_fkey FOREIGN KEY (variant_id) REFERENCES public.product_variants(id) ON DELETE SET NULL;
+
+
+--
+-- Name: store_order_lines store_order_lines_unit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.store_order_lines
+    ADD CONSTRAINT store_order_lines_unit_id_fkey FOREIGN KEY (unit_id) REFERENCES public.product_units(id) ON DELETE SET NULL;
 
 
 --
