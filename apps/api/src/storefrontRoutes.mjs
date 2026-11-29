@@ -316,6 +316,24 @@ export function registerStorefrontRoutes({ app, query }) {
     });
   }));
 
+  // Public categories (prominent sections) with product counts and a stable color
+  app.get('/api/store/categories', guarded(async (req, res) => {
+    const channel = await channelFor(req);
+    const rows = (await query(`SELECT c.id, c.code, c.name, c.name_en, c.description,
+      count(p.id)::int AS product_count,
+      COALESCE(sum(CASE WHEN p.active THEN 1 ELSE 0 END),0)::int AS active_count
+      FROM categories c
+      LEFT JOIN products p ON p.category_id=c.id AND p.active=true
+      WHERE c.active=true
+      GROUP BY c.id,c.code,c.name,c.name_en,c.description
+      HAVING count(p.id) > 0
+      ORDER BY c.name`)).rows;
+    res.json({ categories: rows.map((r) => ({
+      id: r.id, code: r.code, name: r.name, nameEn: r.name_en, description: r.description,
+      productCount: r.product_count, activeCount: r.active_count,
+    })) });
+  }));
+
   // ---------------------------------------------------------------------------
   // Published page — snapshot only; draft content is never returned
   // ---------------------------------------------------------------------------

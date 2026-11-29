@@ -324,6 +324,7 @@ export default function PublicStorefront() {
   const [notice, setNotice] = useState('');
   const [catalog, setCatalog] = useState<CatalogResponse>({items: [], total: 0, limit: 12, offset: 0});
   const [catalogLoading, setCatalogLoading] = useState(true);
+  const [storeCategories, setStoreCategories] = useState<AnyRecord[]>([]);
   const [query, setQuery] = useState<CatalogState>(() => initialCatalog());
   const catalogRatings = useReviewSummaries(catalog.items, channelCode);
   const [searchDraft, setSearchDraft] = useState(() => initialCatalog().q);
@@ -445,6 +446,9 @@ export default function PublicStorefront() {
     setLoadingBoot(true);
     apiRequest(`/api/store/bootstrap?channel=${encodeURIComponent(channelCode)}`)
       .then((data: any) => { if (alive) setBootstrap(data); })
+    apiRequest(`/api/store/categories?channel=${encodeURIComponent(channelCode)}`)
+      .then((data: any) => { if (alive) setStoreCategories(Array.isArray(data?.categories) ? data.categories : []); })
+      .catch(() => { if (alive) setStoreCategories([]); })
       .catch(() => { if (alive) setNotice(localeRef.current === 'en' ? 'Some store settings could not be loaded.' : 'تعذر تحميل بعض إعدادات المتجر؛ يتم عرض الكتالوج المتاح.'); })
       .finally(() => { if (alive) setLoadingBoot(false); });
     return () => { alive = false; };
@@ -1304,6 +1308,35 @@ export default function PublicStorefront() {
           onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>)}</div>
       </section>}
 
+      {storeCategories.length > 0 && <section className="ps-block ps-categories" aria-label={locale === 'en' ? 'Categories' : 'الأقسام'} style={{ margin: '0 0 24px' }}>
+        <div className="ps-recent-head">
+          <h2>{locale === 'en' ? 'Shop by category' : 'تسوق حسب القسم'}</h2>
+          <span className="ps-muted">{storeCategories.length} {locale === 'en' ? 'categories' : 'قسم'}</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12 }}>
+          {storeCategories.map((cat: AnyRecord, i: number) => {
+            const palette = ['#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
+            const color = palette[i % palette.length];
+            const active = query.categoryId === String(cat.id);
+            return <button key={String(cat.id)} type="button"
+              onClick={() => { setQuery((c) => ({...c, categoryId: String(cat.id), offset: 0})); scrollToCatalog(); }}
+              style={{
+                background: active ? color : '#fff', color: active ? '#fff' : '#1f2937',
+                border: `2px solid ${color}`, borderRadius: 14, padding: '16px 12px', cursor: 'pointer',
+                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, textAlign: 'center',
+                boxShadow: active ? `0 6px 18px ${color}55` : '0 2px 6px rgba(0,0,0,.06)',
+                transition: 'all .18s ease', fontWeight: 600,
+              }}>
+              <span style={{ width: 44, height: 44, borderRadius: 12, background: active ? 'rgba(255,255,255,.25)' : color + '22', color: active ? '#fff' : color, display: 'grid', placeItems: 'center', fontSize: 20, fontWeight: 700 }}>
+                {String(cat.name || '?').charAt(0)}
+              </span>
+              <span style={{ fontSize: 14 }}>{locale === 'en' ? (cat.nameEn || cat.name) : cat.name}</span>
+              <span style={{ fontSize: 11, opacity: .75 }}>{cat.productCount} {locale === 'en' ? 'products' : 'صنف'}</span>
+            </button>;
+          })}
+        </div>
+      </section>}
+
       <div className="ps-catalog-layout">
         <aside className={'ps-filters' + (filtersOpen ? ' open' : '')} aria-label={locale === 'en' ? 'Product filters' : 'تصفية المنتجات'}>
           <div className="ps-filters-head"><h2><SlidersHorizontal size={16}/>{locale === 'en' ? 'Filters' : 'التصفية'}</h2>
@@ -1382,6 +1415,24 @@ export default function PublicStorefront() {
             </fieldset>;
           })}
         </aside>
+
+        {query.categoryId && (() => {
+          const cat = storeCategories.find((c: AnyRecord) => String(c.id) === String(query.categoryId));
+          if (!cat) return null;
+          const palette = ['#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
+          const color = palette[storeCategories.indexOf(cat) % palette.length];
+          return <div style={{ background: `linear-gradient(135deg, ${color}, ${color}cc)`, color: '#fff', borderRadius: 16, padding: '24px 28px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 18, boxShadow: `0 8px 24px ${color}44` }}>
+            <span style={{ width: 64, height: 64, borderRadius: 16, background: 'rgba(255,255,255,.25)', display: 'grid', placeItems: 'center', fontSize: 28, fontWeight: 700 }}>{String(cat.name || '?').charAt(0)}</span>
+            <div style={{ flex: 1 }}>
+              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>{locale === 'en' ? (cat.nameEn || cat.name) : cat.name}</h2>
+              <p style={{ margin: '4px 0 0', opacity: .9, fontSize: 13 }}>{cat.description || (locale === 'en' ? 'Browse products in this category' : 'تصفح منتجات هذا القسم')}</p>
+              <p style={{ margin: '6px 0 0', opacity: .85, fontSize: 12 }}>{cat.productCount} {locale === 'en' ? 'products' : 'صنف'}</p>
+            </div>
+            <button type="button" onClick={() => { setQuery((c) => ({...c, categoryId: '', offset: 0})); }} style={{ background: 'rgba(255,255,255,.2)', color: '#fff', border: '1px solid rgba(255,255,255,.4)', borderRadius: 10, padding: '8px 14px', cursor: 'pointer', fontWeight: 600 }}>
+              {locale === 'en' ? 'All categories' : 'كل الأقسام'}
+            </button>
+          </div>;
+        })()}
 
         <section className="ps-catalog" id="ps-catalog" aria-label={locale === 'en' ? 'Products' : 'المنتجات'}>
           <div className="ps-catalog-head">
