@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {GitCompareArrows, Globe2, Heart, Languages, LayoutDashboard, MapPin, Package, Phone, Search, ShoppingCart, Star, ThumbsUp, X} from 'lucide-react';
+import {GitCompareArrows, Globe2, Headphones, Heart, Languages, LayoutDashboard, LayoutGrid, List, MapPin, Package, Phone, RotateCcw, Search, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Star, ThumbsUp, Truck, X} from 'lucide-react';
 import {apiRequest} from '../api/client.mjs';
 import {
   BUYER_CART_KEY, GUEST_CART_KEY, clampQuantity, loadGuestCart, saveGuestCart, loadBuyerCart, saveBuyerCart,
@@ -240,7 +240,7 @@ function ProductCard({product, locale, currency, inCart, favorite, comparing, ra
         <b>{money(product.price, currency, locale)}</b>
         <button type="button" className="ps-add" disabled={available <= 0} onClick={() => onAdd(product)}
           aria-label={`${locale === 'en' ? 'Add' : 'أضف'} ${name} ${inCart ? `(${inCart})` : ''}`}>
-          <ShoppingCart size={15}/>
+          <span>{locale === 'en' ? 'Add' : 'أضف'}</span><ShoppingCart size={14}/>
         </button>
       </div>
       <span className="ps-availability">{locale === 'en' ? 'Available' : 'متاح'}: {Number(available).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</span>
@@ -331,6 +331,12 @@ export default function PublicStorefront() {
   const [cart, setCart] = useState<CartLine[]>(() => signedIn ? loadBuyerCart() : loadGuestCart());
   const [cartOpen, setCartOpen] = useState(false);
   const [querySlug, setQuerySlug] = useState(() => new URLSearchParams(window.location.search).get('slug') || '');
+  const [catalogView, setCatalogView] = useState<'grid' | 'list'>('grid');
+  const [priceMin, setPriceMin] = useState('');
+  const [priceMax, setPriceMax] = useState('');
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [detailQty, setDetailQty] = useState(1);
 
   const channel = useMemo(() => asObject(pageData?.channel ?? bootstrap?.channel ?? DEFAULT_CHANNEL), [pageData, bootstrap]);
   const channelLocale = /^en(-|_|$)/i.test(String(channel.locale || '')) ? 'en' : 'ar';
@@ -630,10 +636,17 @@ export default function PublicStorefront() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const addToCart = useCallback((product: AnyRecord) => {
-    setCart((current) => addCartLine(current, {
-      productId: product.id, sku: product.sku, name: product.name, price: product.price, quantity: 1,
-    }, cartKey));
+  const addToCart = useCallback((product: AnyRecord, qty: number = 1) => {
+    const amount = Math.max(1, Math.min(9999, Math.round(Number(qty) || 1)));
+    setCart((current) => {
+      let next = current;
+      for (let i = 0; i < amount; i++) {
+        next = addCartLine(next, {
+          productId: product.id, sku: product.sku, name: product.name, price: product.price, quantity: 1,
+        }, cartKey);
+      }
+      return next;
+    });
   }, [cartKey]);
   const changeQuantity = useCallback((productId: string, quantity: number) => {
     setCart((current) => updateCartQuantity(current, productId, clampQuantity(quantity), cartKey));
@@ -705,6 +718,31 @@ export default function PublicStorefront() {
   }, [detail]);
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
   const subtotal = cart.reduce((sum, line) => sum + line.quantity * Number(line.price || 0), 0);
+  const displayItems = useMemo(() => {
+    const min = Number(priceMin); const max = Number(priceMax);
+    return (catalog.items || []).filter((item: AnyRecord) => {
+      const price = Number(item.price || 0);
+      if (priceMin !== '' && Number.isFinite(min) && price < min) return false;
+      if (priceMax !== '' && Number.isFinite(max) && price > max) return false;
+      if (onlyAvailable && Number(item.available || 0) <= 0) return false;
+      return true;
+    });
+  }, [catalog.items, priceMin, priceMax, onlyAvailable]);
+  const activeChips = [
+    ...(query.q ? [{ key: 'q', label: query.q }] : []),
+    ...(query.categoryId ? [{ key: 'categoryId', label: chips.find((c) => c.key === 'categoryId' && c.value === query.categoryId)?.label || query.categoryId }] : []),
+    ...(priceMin !== '' ? [{ key: 'priceMin', label: `${locale === 'en' ? 'Min' : 'الحد الأدنى'}: ${priceMin}` }] : []),
+    ...(priceMax !== '' ? [{ key: 'priceMax', label: `${locale === 'en' ? 'Max' : 'الحد الأعلى'}: ${priceMax}` }] : []),
+    ...(onlyAvailable ? [{ key: 'onlyAvailable', label: locale === 'en' ? 'In stock' : 'المتوفر فقط' }] : []),
+  ];
+  const clearExtraFilters = () => { setPriceMin(''); setPriceMax(''); setOnlyAvailable(false); };
+  const removeActiveChip = (key: string) => {
+    if (key === 'q') { setQuery((c) => ({...c, q: '', offset: 0})); setSearchDraft(''); }
+    else if (key === 'categoryId') setQuery((c) => ({...c, categoryId: '', offset: 0}));
+    else if (key === 'priceMin') setPriceMin('');
+    else if (key === 'priceMax') setPriceMax('');
+    else if (key === 'onlyAvailable') setOnlyAvailable(false);
+  };
 
   const scrollToCatalog = () => {
     window.setTimeout(() => document.getElementById('ps-catalog')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 0);
@@ -876,13 +914,16 @@ export default function PublicStorefront() {
       return <section key={blockKey} className="ps-block" aria-label={title || undefined}>
         {heading}{body && <p className="ps-muted">{body}</p>}
         <div className="ps-category-grid">{chips.map((chip) => <button type="button" key={`${chip.key}-${chip.value}`} className="ps-category"
-          onClick={() => chip.key === 'page' ? navigateToPage(chip.value) : setQuery((current) => ({...current, [chip.key]: chip.value, offset: 0}))}>{chip.label}</button>)}</div>
+          onClick={() => chip.key === 'page' ? navigateToPage(chip.value) : setQuery((current) => ({...current, [chip.key]: chip.value, offset: 0}))}><span className="ps-cat-ico"><Package size={17}/></span>{chip.label}</button>)}</div>
       </section>;
     }
     if (type === 'hero' || type === 'banner') {
       return <section key={blockKey} className={`ps-hero ${type === 'banner' ? 'ps-banner' : ''}`}
         style={image ? {backgroundImage: `linear-gradient(90deg,rgba(9,48,75,.88),rgba(9,48,75,.42)),url("${image.replace(/"/g, '%22')}")`} : undefined}>
-        <div className="ps-hero-content">{heading}{body && <p>{body}</p>}{renderCta(config)}</div>
+        <div className="ps-hero-content">
+          <span className="ps-btn-promotion"><Sparkles size={13}/>{locale === 'en' ? 'Medical supplies · Wholesale & retail' : 'مستلزمات طبية · جملة وتجزئة'}</span>
+          {heading}{body && <p>{body}</p>}{renderCta(config)}
+        </div>
       </section>;
     }
     if (type === 'rich_text') {
@@ -1168,6 +1209,12 @@ export default function PublicStorefront() {
       </nav>
     </header>
 
+    <div className="ps-trust" aria-label={locale === 'en' ? 'Our promises' : 'التزاماتنا'}>
+      <div className="ps-trust-item"><span className="ps-trust-icon"><Truck size={20}/></span><div><b>{locale === 'en' ? 'Fast delivery' : 'توصيل سريع'}</b><small>{locale === 'en' ? 'Across all governorates' : 'إلى جميع المحافظات'}</small></div></div>
+      <div className="ps-trust-item"><span className="ps-trust-icon"><ShieldCheck size={20}/></span><div><b>{locale === 'en' ? 'Licensed products' : 'منتجات مرخصة'}</b><small>{locale === 'en' ? 'Approved medical suppliers' : 'من موردين معتمدين'}</small></div></div>
+      <div className="ps-trust-item"><span className="ps-trust-icon"><RotateCcw size={20}/></span><div><b>{locale === 'en' ? 'Easy returns' : 'مرتجعات سهلة'}</b><small>{locale === 'en' ? 'Within the policy window' : 'خلال فترة السياسة'}</small></div></div>
+      <div className="ps-trust-item"><span className="ps-trust-icon"><Headphones size={20}/></span><div><b>{locale === 'en' ? 'Wholesale support' : 'دعم الجملة'}</b><small>{locale === 'en' ? 'Dedicated account team' : 'فريق حسابات مخصص'}</small></div></div>
+    </div>
     {(loadingBoot || loadingPage) && <p className="ps-status" role="status">{locale === 'en' ? 'Loading store…' : 'جارٍ تحميل المتجر…'}</p>}
     {notice && <p className="ps-status ps-status-warn" role="status">{notice}</p>}
     {shortcutHelp && <div className="ps-shortcut-help" role="status">
@@ -1206,8 +1253,25 @@ export default function PublicStorefront() {
       </section>}
 
       <div className="ps-catalog-layout">
-        <aside className="ps-filters" aria-label={locale === 'en' ? 'Product filters' : 'تصفية المنتجات'}>
-          <h2>{locale === 'en' ? 'Filters' : 'التصفية'}</h2>
+        <aside className={'ps-filters' + (filtersOpen ? ' open' : '')} aria-label={locale === 'en' ? 'Product filters' : 'تصفية المنتجات'}>
+          <div className="ps-filters-head"><h2><SlidersHorizontal size={16}/>{locale === 'en' ? 'Filters' : 'التصفية'}</h2>
+            <button type="button" className="ps-clear" style={{ width: 'auto', margin: 0 }} onClick={() => { setQuery((c) => ({...c, q: '', categoryId: '', profileCode: '', collectionId: '', filters: {}, offset: 0})); setSearchDraft(''); clearExtraFilters(); }}>
+              {locale === 'en' ? 'Reset' : 'إعادة تعيين'}
+            </button>
+          </div>
+          <details className="ps-filter-section" open>
+            <summary>{locale === 'en' ? 'Price range' : 'نطاق السعر'}</summary>
+            <div className="ps-price-row">
+              <label className="ps-field"><span>{locale === 'en' ? 'From' : 'من'}</span><input type="number" min="0" value={priceMin} placeholder="0" onChange={(e) => { setPriceMin(e.target.value); setQuery((c) => ({...c, offset: 0})); }}/></label>
+              <label className="ps-field"><span>{locale === 'en' ? 'To' : 'إلى'}</span><input type="number" min="0" value={priceMax} placeholder="—" onChange={(e) => { setPriceMax(e.target.value); setQuery((c) => ({...c, offset: 0})); }}/></label>
+            </div>
+          </details>
+          <details className="ps-filter-section" open>
+            <summary>{locale === 'en' ? 'Availability & catalog' : 'التوفر والكتالوج'}</summary>
+            <label className="ps-check"><input type="checkbox" checked={onlyAvailable} onChange={(e) => { setOnlyAvailable(e.target.checked); setQuery((c) => ({...c, offset: 0})); }}/><span>{locale === 'en' ? 'In stock only' : 'المتوفر فقط'}</span></label>
+          </details>
+          <details className="ps-filter-section" open>
+            <summary>{locale === 'en' ? 'Categories' : 'التصنيفات'}</summary>
           <label className="ps-field"><span>{locale === 'en' ? 'Category' : 'التصنيف'}</span>
             <select value={query.categoryId} onChange={(event) => setQuery((current) => ({...current, categoryId: event.target.value, offset: 0}))}>
               <option value="">{locale === 'en' ? 'All categories' : 'كل التصنيفات'}</option>
@@ -1226,6 +1290,7 @@ export default function PublicStorefront() {
               {chips.filter((chip) => chip.key === 'collectionId').map((chip) => <option key={chip.value} value={chip.value}>{chip.label}</option>)}
             </select>
           </label>
+          </details>
           {filteredFacets.map((facet: AnyRecord) => {
             const code = String(facet.field_code || '');
             if (!code) return null;
@@ -1252,22 +1317,29 @@ export default function PublicStorefront() {
               </label>) : <small className="ps-muted">—</small>}
             </fieldset>;
           })}
-          {(query.q || query.categoryId || query.profileCode || query.collectionId || serializeFilters(query.filters)) && <button type="button" className="ps-clear"
-            onClick={() => { setQuery((current) => ({...current, q: '', categoryId: '', profileCode: '', collectionId: '', filters: {}, offset: 0})); setSearchDraft(''); }}>
-            {locale === 'en' ? 'Clear filters' : 'مسح التصفية'}
-          </button>}
         </aside>
 
         <section className="ps-catalog" id="ps-catalog" aria-label={locale === 'en' ? 'Products' : 'المنتجات'}>
           <div className="ps-catalog-head">
             <div><h2>{locale === 'en' ? 'Products' : 'المنتجات'}</h2>
               <p role="status">{catalogLoading ? (locale === 'en' ? 'Loading…' : 'جارٍ التحميل…') : `${catalog.total} ${locale === 'en' ? 'products' : 'منتج'}`}</p></div>
-            <label className="ps-field ps-sort"><span>{locale === 'en' ? 'Sort by' : 'الترتيب'}</span>
-              <select value={query.sort} onChange={(event) => setQuery((current) => ({...current, sort: event.target.value, offset: 0}))}>
-                {SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
+            <div className="ps-toolbar">
+              <button type="button" className="ps-filters-toggle ps-cart-btn" onClick={() => setFiltersOpen((v) => !v)} aria-expanded={filtersOpen}><SlidersHorizontal size={16}/>{locale === 'en' ? 'Filters' : 'تصفية'}</button>
+              <label className="ps-field ps-sort"><span>{locale === 'en' ? 'Sort by' : 'الترتيب'}</span>
+                <select value={query.sort} onChange={(event) => setQuery((current) => ({...current, sort: event.target.value, offset: 0}))}>
+                  {SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <div className="ps-view" aria-label={locale === 'en' ? 'View' : 'العرض'}>
+                <button type="button" className={catalogView === 'grid' ? 'on' : ''} title={locale === 'en' ? 'Grid' : 'شبكة'} onClick={() => setCatalogView('grid')}><LayoutGrid size={15}/></button>
+                <button type="button" className={catalogView === 'list' ? 'on' : ''} title={locale === 'en' ? 'List' : 'قائمة'} onClick={() => setCatalogView('list')}><List size={15}/></button>
+              </div>
+            </div>
           </div>
+          {activeChips.length > 0 && <div className="ps-active-filters">
+            {activeChips.map((chip) => <span className="ps-active-filter" key={chip.key}>{chip.label}<button type="button" onClick={() => removeActiveChip(chip.key)} aria-label="remove"><X size={12}/></button></span>)}
+            <button type="button" className="ps-active-filter" onClick={() => { clearExtraFilters(); setQuery((c) => ({...c, q: '', offset: 0})); setSearchDraft(''); }}>{locale === 'en' ? 'Clear all' : 'مسح الكل'}</button>
+          </div>}
           <div className="ps-chips">
             {chips.map((chip) => {
               const active = chip.key === 'page' ? route.slug === chip.value : String(query[chip.key as keyof CatalogState]) === chip.value;
@@ -1276,8 +1348,8 @@ export default function PublicStorefront() {
             })}
           </div>
           {catalogLoading ? <p className="ps-status" role="status">{locale === 'en' ? 'Loading products…' : 'جارٍ تحميل المنتجات…'}</p>
-            : catalog.items.length ? <div className="ps-product-grid">
-              {catalog.items.map((product) => <ProductCard key={product.id} product={product} locale={locale} currency={currency}
+            : displayItems.length ? <div className={'ps-product-grid' + (catalogView === 'list' ? ' list-view' : '')}>
+              {displayItems.map((product) => <ProductCard key={product.id} product={product} locale={locale} currency={currency}
                 inCart={cart.find((line) => line.productId === product.id)?.quantity || 0}
                 favorite={isFavorite(favorites, String(product.id))} comparing={isComparing(compare, String(product.id))}
                 rating={catalogRatings[String(product.id)]}
@@ -1285,10 +1357,16 @@ export default function PublicStorefront() {
             </div>
               : <p className="ps-empty" role="status">{locale === 'en' ? 'No products match your filters.' : 'لا توجد منتجات تطابق التصفية المحددة.'}</p>}
           {catalog.total > query.limit && <div className="ps-pagination">
-            <button type="button" disabled={query.offset === 0} onClick={() => setQuery((current) => ({...current, offset: Math.max(0, current.offset - current.limit)}))}>{locale === 'en' ? 'Previous' : 'السابق'}</button>
-            <span>{Math.floor(query.offset / query.limit) + 1} / {Math.ceil(catalog.total / query.limit)}</span>
+            <button type="button" disabled={query.offset === 0} onClick={() => setQuery((current) => ({...current, offset: Math.max(0, current.offset - current.limit)}))} aria-label={locale === 'en' ? 'Previous' : 'السابق'}>‹</button>
+            {Array.from({ length: Math.min(7, Math.ceil(catalog.total / query.limit)) }).map((_, i) => {
+              const pages = Math.ceil(catalog.total / query.limit);
+              const start = Math.max(1, Math.min(pages - 6, Math.floor(query.offset / query.limit) - 3)) + i;
+              if (start > pages) return null;
+              return <button type="button" key={start} className={'ps-page' + (Math.floor(query.offset / query.limit) + 1 === start ? ' on' : '')}
+                onClick={() => setQuery((current) => ({...current, offset: (start - 1) * current.limit}))}>{start}</button>;
+            })}
             <button type="button" disabled={query.offset + query.limit >= catalog.total}
-              onClick={() => setQuery((current) => ({...current, offset: current.offset + current.limit}))}>{locale === 'en' ? 'Next' : 'التالي'}</button>
+              onClick={() => setQuery((current) => ({...current, offset: current.offset + current.limit}))} aria-label={locale === 'en' ? 'Next' : 'التالي'}>›</button>
             <label className="ps-field"><span>{locale === 'en' ? 'Per page' : 'لكل صفحة'}</span>
               <select value={query.limit} onChange={(event) => setQuery((current) => ({...current, limit: Number(event.target.value), offset: 0}))}>
                 {[12, 24, 48, 96].map((size) => <option key={size} value={size}>{size}</option>)}
@@ -1333,9 +1411,16 @@ export default function PublicStorefront() {
               <b>{money(detail.price, currency, locale)}</b>
               <span>{locale === 'en' ? 'Available' : 'متاح'}: {Number(detail.available || 0).toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</span>
               {deliveryText && <span className="ps-delivery"><Package size={14}/>{deliveryText}</span>}
-              <button type="button" className="ps-primary" disabled={Number(detail.available || 0) <= 0 || (detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none')} onClick={() => addToCart(detail)}>
-                {locale === 'en' ? 'Add to cart' : 'أضف إلى السلة'}
-              </button>
+              <div className="ps-detail-actions">
+                <div className="ps-detail-qty">
+                  <button type="button" aria-label="-" onClick={() => setDetailQty((q) => Math.max(1, q - 1))}>−</button>
+                  <input type="number" min="1" max="9999" value={detailQty} onChange={(e) => setDetailQty(Math.max(1, Math.min(9999, Number(e.target.value) || 1)))} aria-label={locale === 'en' ? 'Quantity' : 'الكمية'}/>
+                  <button type="button" aria-label="+" onClick={() => setDetailQty((q) => Math.min(9999, q + 1))}>+</button>
+                </div>
+                <button type="button" className="ps-primary" disabled={Number(detail.available || 0) <= 0 || (detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none')} onClick={() => addToCart(detail, detailQty)}>
+                  <ShoppingCart size={15}/>{locale === 'en' ? 'Add to cart' : 'أضف إلى السلة'}
+                </button>
+              </div>
               {(detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none') && <span className="ps-rx-note">
                 {locale === 'en' ? 'Add to cart is disabled: an approved dispensing authorisation is required before ordering.' : 'إضافة المنتج للسلة متوقفة؛ يلزم تفويض صرف معتمد قبل طلبه.'}
               </span>}
