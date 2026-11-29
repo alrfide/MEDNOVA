@@ -251,7 +251,14 @@ const STEPS: { key: string; label: string; icon: any }[] = [
 ];
 
 export default function CatalogWorkspace({ notify }: { notify: Notify }) {
-  const [tab, setTab] = useState<'products' | 'editor' | 'directories' | 'import' | 'reports'>('products');
+  const [tab, setTab] = useState<'products' | 'editor' | 'directories' | 'import' | 'reports' | 'knowledge'>('products');
+  const [knowledgeText, setKnowledgeText] = useState('');
+  const [knowledgeResult, setKnowledgeResult] = useState<any>(null);
+  const [bulkVerifyText, setBulkVerifyText] = useState('');
+  const [bulkVerifyResult, setBulkVerifyResult] = useState<any>(null);
+  const [recalls, setRecalls] = useState<any[]>([]);
+  const [complaints, setComplaints] = useState<any[]>([]);
+  const [marketSignals, setMarketSignals] = useState<any[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [dirs, setDirs] = useState<Record<string, Row[]>>(DEMO_DIRS);
   const [loading, setLoading] = useState(true);
@@ -310,6 +317,13 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
     setLoading(false);
   };
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (tab === 'knowledge') {
+      void apiRequest('/api/db/recalls').then((d: any) => setRecalls(d.recalls || [])).catch(() => setRecalls([]));
+      void apiRequest('/api/db/complaints').then((d: any) => setComplaints(d.complaints || [])).catch(() => setComplaints([]));
+      void apiRequest('/api/db/market-signals').then((d: any) => setMarketSignals(d.signals || [])).catch(() => setMarketSignals([]));
+    }
+  }, [tab]);
   useEffect(() => { setPageNo(1); }, [search, category, kind, status, stockFilter, sort, perPage]);
   useEffect(() => {
     if (tab !== 'reports' || offline) return;
@@ -713,6 +727,7 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
         ['directories', Layers, 'التصنيفات والخصائص', categories.length],
         ['import', FileSpreadsheet, 'الاستيراد والتصدير', null],
         ['reports', Activity, 'التقارير والتنبيهات', null],
+        ['knowledge', Sparkles, 'الإسناد والمراجعة', null],
       ] as [typeof tab, any, string, number | null][]).map(([key, Icon, label, count]) => (
         <button key={key} className={'cat-tab' + (tab === key ? ' on' : '')} onClick={() => setTab(key)}>
           <Icon size={15} /> {label}{count !== null && <span className="cat-count">{count}</span>}
@@ -1044,6 +1059,40 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
       </div>
       {!offline && alerts && <div className="cat-note" style={{ margin: '0 14px 14px' }}>تنبيهات المخزون والصلاحية من الخادم: {alerts?.lowStock?.length || 0} منخفض المخزون · {alerts?.expiring?.length || 0} قريب الانتهاء · {alerts?.expired?.length || 0} منتهٍ.</div>}
     </div>}
+
+    {tab === 'knowledge' && <div className="cat-panel"><div className="cat-panel-pad">
+      <div className="cat-section-head"><h3>الإسناد والمراجعة (Tranche K)</h3><p>استخراج كيانات، تطبيع مصطلحات، اقتراح، استيراد نص، تأكيد جماعي، استدعاءات، شكاوى، إشارات سوق.</p></div>
+      <div className="cat-form-grid">
+        <label className="cat-field" style={{ gridColumn: '1 / -1' }}><span>اسم الصنف / نص</span><textarea className="cat-textarea" value={knowledgeText} onChange={(e) => setKnowledgeText(e.target.value)} placeholder="Paracetamol 500mg tablets" /></label>
+      </div>
+      <div className="cat-actions">
+        <button className="cat-btn ghost" disabled={busy || !knowledgeText.trim()} onClick={async () => { setBusy(true); try { const d: any = await apiRequest('/api/db/extract-entities', { method: 'POST', body: { name: knowledgeText } }); setKnowledgeResult(d); } catch (e: any) { notify('تعذر الاستخراج: ' + e.message); } finally { setBusy(false); } }}><Sparkles size={14} /> استخراج كيانات</button>
+        <button className="cat-btn ghost" disabled={busy || !knowledgeText.trim()} onClick={async () => { setBusy(true); try { const d: any = await apiRequest('/api/db/terms/normalize', { method: 'POST', body: { text: knowledgeText } }); setKnowledgeResult(d); } catch (e: any) { notify('تعذر التطبيع: ' + e.message); } finally { setBusy(false); } }}>تطبيع مصطلح</button>
+        <button className="cat-btn ghost" disabled={busy || !knowledgeText.trim()} onClick={async () => { setBusy(true); try { const d: any = await apiRequest('/api/db/products/suggest-enhanced', { method: 'POST', body: { name: knowledgeText } }); setKnowledgeResult(d); } catch (e: any) { notify('تعذر الاقتراح: ' + e.message); } finally { setBusy(false); } }}>اقتراح (قاموس)</button>
+      </div>
+      {knowledgeResult && <pre className="cat-note" style={{ whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>{JSON.stringify(knowledgeResult, null, 2)}</pre>}
+
+      <div className="cat-section-head" style={{ marginTop: 16 }}><h3>استيراد نص (CSV/TSV)</h3></div>
+      <textarea className="cat-textarea" value={bulkVerifyText === '' ? '' : bulkVerifyText} onChange={(e) => setBulkVerifyText(e.target.value)} placeholder="SKU,الاسم,..." style={{ minHeight: 80 }} />
+      <div className="cat-actions">
+        <button className="cat-btn ghost" disabled={busy || !bulkVerifyText.trim()} onClick={async () => { setBusy(true); try { const d: any = await apiRequest('/api/db/import/text', { method: 'POST', body: { text: bulkVerifyText, format: bulkVerifyText.includes('\\t') ? 'tsv' : 'csv' } }); setKnowledgeResult(d); notify('تم تحليل ' + d.rowCount + ' سطر'); } catch (e: any) { notify('تعذر التحليل: ' + e.message); } finally { setBusy(false); } }}><FileSpreadsheet size={14} /> تحليل</button>
+      </div>
+
+      <div className="cat-section-head" style={{ marginTop: 16 }}><h3>تأكيد جماعي (Bulk review)</h3><p>أدخل كل سطر: <code>productId:fieldCode</code></p></div>
+      <textarea className="cat-textarea" value={bulkVerifyText} onChange={(e) => setBulkVerifyText(e.target.value)} placeholder="uuid:PACK" style={{ minHeight: 80 }} />
+      <div className="cat-actions">
+        <button className="cat-btn primary" disabled={busy || !bulkVerifyText.trim()} onClick={async () => { setBusy(true); try { const items = bulkVerifyText.split('\\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [productId, fieldCode] = l.split(':'); return { productId, fieldCode }; }).filter((x) => x.productId && x.fieldCode); const d: any = await apiRequest('/api/db/profile-values/bulk-verify', { method: 'POST', body: { items, toStatus: 'confirmed', reason: 'bulk review' } }); setBulkVerifyResult(d); notify('تم تأكيد ' + d.updated + ' من ' + d.total); } catch (e: any) { notify('تعذر التأكيد: ' + e.message); } finally { setBusy(false); } }}>تأكيد جماعي</button>
+      </div>
+      {bulkVerifyResult && <p className="cat-note">تم تحديث {bulkVerifyResult.updated} من {bulkVerifyResult.total}</p>}
+
+      <div className="cat-section-head" style={{ marginTop: 16 }}><h3>استدعاءات / شكاوى / إشارات سوق</h3></div>
+      <div className="cat-report">
+        <div className="cat-report-card"><h4>استدعاءات ({recalls.length})</h4><div className="cat-table-wrap" style={{ maxHeight: 200 }}><table className="cat-table"><thead><tr><th>الصنف</th><th>العنوان</th><th>الخطورة</th><th>الحالة</th></tr></thead><tbody>{recalls.length ? recalls.map((r: any) => <tr key={r.id}><td>{r.product_name}</td><td>{r.title}</td><td>{r.severity}</td><td>{r.status}</td></tr>) : <tr><td colSpan={4}>لا توجد</td></tr>}</tbody></table></div></div>
+        <div className="cat-report-card"><h4>شكاوى ({complaints.length})</h4><div className="cat-table-wrap" style={{ maxHeight: 200 }}><table className="cat-table"><thead><tr><th>الصنف</th><th>القناة</th><th>الخطورة</th><th>الحالة</th></tr></thead><tbody>{complaints.length ? complaints.map((c: any) => <tr key={c.id}><td>{c.product_name}</td><td>{c.channel}</td><td>{c.severity}</td><td>{c.status}</td></tr>) : <tr><td colSpan={4}>لا توجد</td></tr>}</tbody></table></div></div>
+        <div className="cat-report-card"><h4>إشارات السوق ({marketSignals.length})</h4><div className="cat-table-wrap" style={{ maxHeight: 200 }}><table className="cat-table"><thead><tr><th>الصنف</th><th>النوع</th><th>المصدر</th><th>القيمة</th></tr></thead><tbody>{marketSignals.length ? marketSignals.map((m: any) => <tr key={m.id}><td>{m.product_name || '—'}</td><td>{m.signal_type}</td><td>{m.source}</td><td>{m.value || '—'}</td></tr>) : <tr><td colSpan={4}>لا توجد</td></tr>}</tbody></table></div></div>
+      </div>
+      <p className="cat-note">عرض مصدر للزائر: GET /api/store/products/:id/sources (قيم confirmed/reviewed فقط مع دليلها).</p>
+    </div></div>}
 
     {busy && <div className="cat-toast-inline"><RefreshCw size={14} /> جارٍ التنفيذ…</div>}
   </div>;
