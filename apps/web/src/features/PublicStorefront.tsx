@@ -770,17 +770,6 @@ export default function PublicStorefront() {
   ];
   const displayItems = catalog.items || [];
   const specialFilterKeys = ['minPrice', 'maxPrice', 'inStock', ...optionGroups.map(([key]) => key)];
-  const activeChips = [
-    ...(query.q ? [{ key: 'q', label: query.q }] : []),
-    ...(query.categoryId ? [{ key: 'categoryId', label: chips.find((c) => c.key === 'categoryId' && c.value === query.categoryId)?.label || query.categoryId }] : []),
-    ...Object.entries(query.filters || {}).flatMap(([code, values]) => (values || []).map((value) => ({
-      key: `${code}::${value}`,
-      label: code === 'minPrice' ? `${locale === 'en' ? 'Min' : 'من'} ${value}`
-        : code === 'maxPrice' ? `${locale === 'en' ? 'Max' : 'إلى'} ${value}`
-        : code === 'inStock' ? (locale === 'en' ? 'In stock' : 'المتوفر فقط')
-        : `${optionGroups.find(([key]) => key === code)?.[1] || code}: ${code === 'productType' && locale !== 'en' ? (TYPE_LABELS[value] || value) : value}`,
-    }))),
-  ];
   const setServerFilter = (code: string, value: string, on: boolean) => setQuery((current) => {
     const filters = {...current.filters};
     const values = new Set(filters[code] || []);
@@ -937,6 +926,17 @@ export default function PublicStorefront() {
   // Search scope reuses published collection/page rules; it never invents a
   // category filter. The value maps back to the same query keys used by chips.
   const searchScopes = useMemo(() => chips.filter((chip) => chip.key !== 'page'), [chips]);
+  const activeChips = [
+    ...(query.q ? [{ key: 'q', label: query.q }] : []),
+    ...(query.categoryId ? [{ key: 'categoryId', label: chips.find((c) => c.key === 'categoryId' && c.value === query.categoryId)?.label || query.categoryId }] : []),
+    ...Object.entries(query.filters || {}).flatMap(([code, values]) => (values || []).map((value) => ({
+      key: `${code}::${value}`,
+      label: code === 'minPrice' ? `${locale === 'en' ? 'Min' : 'من'} ${value}`
+        : code === 'maxPrice' ? `${locale === 'en' ? 'Max' : 'إلى'} ${value}`
+        : code === 'inStock' ? (locale === 'en' ? 'In stock' : 'المتوفر فقط')
+        : `${optionGroups.find(([key]) => key === code)?.[1] || code}: ${code === 'productType' && locale !== 'en' ? (TYPE_LABELS[value] || value) : value}`,
+    }))),
+  ];
   const activeScope = searchScopes.find((chip) => String(query[chip.key as keyof CatalogState]) === chip.value)?.value || '';
 
   const renderBlock = (block: AnyRecord, index: number) => {
