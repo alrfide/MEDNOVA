@@ -188,6 +188,45 @@ export function registerStorefrontRoutes({ app, query }) {
     return rows.map((row) => ({ ...row, seo: parseJ(row.seo) }));
   };
 
+  // Shared base-price expression: usable in both SELECT and WHERE so price
+  // filters follow the exact same price the storefront displays.
+  const basePriceExpr = `(SELECT pp.price FROM product_prices pp WHERE pp.product_id=p.id
+    AND pp.organization_id IS NULL
+    AND (pp.price_list_id IS NULL OR pp.price_list_id IN (SELECT id FROM price_lists WHERE code='BASE' AND active=true))
+    ORDER BY (pp.price_list_id IS NOT NULL) DESC,pp.valid_from DESC NULLS LAST LIMIT 1)`;
+  const stockExpr = `COALESCE((SELECT stock.available FROM vw_sellable_stock_by_product stock WHERE stock.product_id=p.id),0)`;
+
+  // Distinct, counted values from real product data — the source of the
+  // storefront filter controls (type, brand, manufacturer, origin, colour…).
+  const filterOptions = async () => {
+    const rows = (await query(`
+      SELECT 'category' AS key, c.name AS value, count(*)::int AS count FROM products p
+        LEFT JOIN categories c ON c.id=p.category_id
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND c.name IS NOT NULL GROUP BY c.name
+      UNION ALL SELECT 'productType', p.product_type, count(*)::int FROM products p
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.product_type IS NOT NULL GROUP BY p.product_type
+      UNION ALL SELECT 'brand', p.brand, count(*)::int FROM products p
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.brand IS NOT NULL GROUP BY p.brand
+      UNION ALL SELECT 'manufacturer', p.manufacturer, count(*)::int FROM products p
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.manufacturer IS NOT NULL GROUP BY p.manufacturer
+      UNION ALL SELECT 'country', p.origin_country, count(*)::int FROM products p
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.origin_country IS NOT NULL GROUP BY p.origin_country
+      UNION ALL SELECT 'color', p.color, count(*)::int FROM products p
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.color IS NOT NULL GROUP BY p.color
+      UNION ALL SELECT 'size', p.size_label, count(*)::int FROM products p
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.size_label IS NOT NULL GROUP BY p.size_label
+      UNION ALL SELECT 'material', p.material, count(*)::int FROM products p
+        WHERE p.active=true AND p.status='active' AND p.can_sell=true AND p.material IS NOT NULL GROUP BY p.material
+      ORDER BY 1,3 DESC,2`)).rows;
+    const out = {};
+    for (const row of rows) {
+      const value = String(row.value || '').trim();
+      if (!value) continue;
+      (out[row.key] ||= []).push({ value, count: Number(row.count || 0) });
+    }
+    return out;
+  };
+
   const productFilters = async (req) => {
     const params = [];
     // Compliance gate is additive: retain all existing stock/safety filters and
@@ -232,22 +271,28 @@ export function registerStorefrontRoutes({ app, query }) {
       .map((part) => part.split(':'))
       .filter((pair) => pair.length === 2 && pair[0].trim() && pair[1].trim())
       .slice(0, 10);
+    const productColumns = {
+      productType: 'p.product_type', brand: 'p.brand', manufacturer: 'p.manufacturer',
+      country: 'p.origin_country', color: 'p.color', size: 'p.size_label', material: 'p.material',
+    };
     for (const [rawCode, rawValue] of pairs) {
       const code = rawCode.trim(); const value = rawValue.trim();
+      if (productColumns[code]) { where.push(`${productColumns[code]}=${add(value)}`); continue; }
+      if (code === 'minPrice') { const min = Number(value); if (Number.isFinite(min)) where.push(`COALESCE(${basePriceExpr},0)>=${add(min)}`); continue; }
+      if (code === 'maxPrice') { const max = Number(value); if (Number.isFinite(max)) where.push(`COALESCE(${basePriceExpr},0)<=${add(max)}`); continue; }
+      if (code === 'inStock') { if (value === '1' || value === 'true') where.push(`${stockExpr}>0`); continue; }
       where.push(`EXISTS (SELECT 1 FROM product_profile_values pv WHERE pv.product_id=p.id AND pv.field_code=${add(code)} AND (pv.value_label=${add(value)} OR pv.value#>>'{}'=${add(value)}))`);
     }
     return { where, params, add };
   };
 
   const productSelect = `SELECT p.id,p.sku,p.name,p.name_en,p.main_image,c.name AS category,c.id AS category_id,
+    p.product_type,p.brand,p.manufacturer,p.origin_country,p.color,p.size_label,p.material,
     p.rx_required,p.controlled_schedule,p.registration_status,p.registration_no,p.device_class,p.udi_di,p.warnings,
-    pr.code AS profile_code,COALESCE(base.price,0) AS price,COALESCE(stock.available,0) AS available
+    pr.code AS profile_code,COALESCE(${basePriceExpr},0) AS price,COALESCE(stock.available,0) AS available
     FROM products p
     LEFT JOIN categories c ON c.id=p.category_id
     LEFT JOIN product_profiles pr ON pr.id=p.profile_id
-    LEFT JOIN LATERAL (SELECT price FROM product_prices WHERE product_id=p.id AND organization_id IS NULL
-      AND (price_list_id IS NULL OR price_list_id IN (SELECT id FROM price_lists WHERE code='BASE' AND active=true))
-      ORDER BY (price_list_id IS NOT NULL) DESC,valid_from DESC NULLS LAST LIMIT 1) base ON true
     LEFT JOIN vw_sellable_stock_by_product stock ON stock.product_id=p.id`;
 
   // ---------------------------------------------------------------------------
@@ -256,17 +301,18 @@ export function registerStorefrontRoutes({ app, query }) {
   app.get('/api/store/bootstrap', guarded(async (req, res) => {
     const channel = await channelFor(req);
     const pages = await publishedPages(channel?.id || null);
-    const [settings, menus, collections, facets, channels] = await Promise.all([
+    const [settings, menus, collections, facets, channels, options] = await Promise.all([
       publicSettings(), menusFor(channel?.id || null, pages),
       query(`SELECT id,code,name,name_en,kind,sort_order,seo,rules FROM product_collections
         WHERE active=true AND ($1::uuid IS NULL OR channel_id IS NULL OR channel_id=$1) ORDER BY sort_order`, [channel?.id || null]),
       facetsFor(channel?.id || null),
       query('SELECT code,name,name_en FROM store_channels WHERE active=true ORDER BY code'),
+      filterOptions(),
     ]);
     res.json({
       channel: publicChannel(channel), channels: channels.rows, settings,
       pages, menus, collections: collections.rows.map((row) => ({ ...row, seo: parseJ(row.seo), rules: parseJ(row.rules) })),
-      facets,
+      facets, filterOptions: options,
     });
   }));
 

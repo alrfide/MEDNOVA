@@ -23,6 +23,10 @@ type CatalogState = {
 type CatalogResponse = {items: AnyRecord[]; total: number; limit: number; offset: number};
 
 const DEFAULT_CHANNEL: AnyRecord = {code: 'WEB', name: 'متجر MEDNOVA', nameEn: 'MEDNOVA Store', currency: 'YER', locale: 'ar', settings: {}};
+const TYPE_LABELS: Record<string, string> = {
+  medicine: 'دواء', consumable: 'مستهلك طبي', device: 'جهاز طبي',
+  asset: 'أصل ثابت', accessory: 'ملحق', measure: 'أداة قياس', service: 'خدمة',
+};
 const SORTS: [string, string][] = [
   ['name', 'الاسم'], ['newest', 'الأحدث'], ['price_asc', 'السعر: الأقل أولاً'], ['price_desc', 'السعر: الأعلى أولاً'],
 ];
@@ -332,9 +336,6 @@ export default function PublicStorefront() {
   const [cartOpen, setCartOpen] = useState(false);
   const [querySlug, setQuerySlug] = useState(() => new URLSearchParams(window.location.search).get('slug') || '');
   const [catalogView, setCatalogView] = useState<'grid' | 'list'>('grid');
-  const [priceMin, setPriceMin] = useState('');
-  const [priceMax, setPriceMax] = useState('');
-  const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [detailQty, setDetailQty] = useState(1);
 
@@ -718,30 +719,48 @@ export default function PublicStorefront() {
   }, [detail]);
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
   const subtotal = cart.reduce((sum, line) => sum + line.quantity * Number(line.price || 0), 0);
-  const displayItems = useMemo(() => {
-    const min = Number(priceMin); const max = Number(priceMax);
-    return (catalog.items || []).filter((item: AnyRecord) => {
-      const price = Number(item.price || 0);
-      if (priceMin !== '' && Number.isFinite(min) && price < min) return false;
-      if (priceMax !== '' && Number.isFinite(max) && price > max) return false;
-      if (onlyAvailable && Number(item.available || 0) <= 0) return false;
-      return true;
-    });
-  }, [catalog.items, priceMin, priceMax, onlyAvailable]);
+  // Real, counted values from the catalog itself — these drive the new
+  // group/type/brand/material filters instead of hand-written test data.
+  const filterOptions = useMemo(() => asObject(bootstrap?.filterOptions), [bootstrap]);
+  const optionGroups: [string, string, any][] = [
+    ['productType', locale === 'en' ? 'Product type' : 'نوع المنتج', Package],
+    ['brand', locale === 'en' ? 'Brand' : 'العلامة التجارية', Heart],
+    ['manufacturer', locale === 'en' ? 'Manufacturer' : 'الشركة المصنعة', Package],
+    ['country', locale === 'en' ? 'Origin country' : 'بلد المنشأ', Globe2],
+    ['color', locale === 'en' ? 'Colour' : 'اللون', Heart],
+    ['size', locale === 'en' ? 'Size' : 'المقاس', Search],
+    ['material', locale === 'en' ? 'Material' : 'مادة الصنع', Package],
+  ];
+  const displayItems = catalog.items || [];
+  const specialFilterKeys = ['minPrice', 'maxPrice', 'inStock', ...optionGroups.map(([key]) => key)];
   const activeChips = [
     ...(query.q ? [{ key: 'q', label: query.q }] : []),
     ...(query.categoryId ? [{ key: 'categoryId', label: chips.find((c) => c.key === 'categoryId' && c.value === query.categoryId)?.label || query.categoryId }] : []),
-    ...(priceMin !== '' ? [{ key: 'priceMin', label: `${locale === 'en' ? 'Min' : 'الحد الأدنى'}: ${priceMin}` }] : []),
-    ...(priceMax !== '' ? [{ key: 'priceMax', label: `${locale === 'en' ? 'Max' : 'الحد الأعلى'}: ${priceMax}` }] : []),
-    ...(onlyAvailable ? [{ key: 'onlyAvailable', label: locale === 'en' ? 'In stock' : 'المتوفر فقط' }] : []),
+    ...Object.entries(query.filters || {}).flatMap(([code, values]) => (values || []).map((value) => ({
+      key: `${code}::${value}`,
+      label: code === 'minPrice' ? `${locale === 'en' ? 'Min' : 'من'} ${value}`
+        : code === 'maxPrice' ? `${locale === 'en' ? 'Max' : 'إلى'} ${value}`
+        : code === 'inStock' ? (locale === 'en' ? 'In stock' : 'المتوفر فقط')
+        : `${optionGroups.find(([key]) => key === code)?.[1] || code}: ${code === 'productType' && locale !== 'en' ? (TYPE_LABELS[value] || value) : value}`,
+    }))),
   ];
-  const clearExtraFilters = () => { setPriceMin(''); setPriceMax(''); setOnlyAvailable(false); };
+  const setServerFilter = (code: string, value: string, on: boolean) => setQuery((current) => {
+    const filters = {...current.filters};
+    const values = new Set(filters[code] || []);
+    if (on) values.add(value); else values.delete(value);
+    if (values.size) filters[code] = [...values]; else delete filters[code];
+    return {...current, filters, offset: 0};
+  });
+  const clearExtraFilters = () => setQuery((current) => {
+    const filters = {...current.filters};
+    for (const key of specialFilterKeys) delete filters[key];
+    return {...current, filters, offset: 0};
+  });
   const removeActiveChip = (key: string) => {
-    if (key === 'q') { setQuery((c) => ({...c, q: '', offset: 0})); setSearchDraft(''); }
-    else if (key === 'categoryId') setQuery((c) => ({...c, categoryId: '', offset: 0}));
-    else if (key === 'priceMin') setPriceMin('');
-    else if (key === 'priceMax') setPriceMax('');
-    else if (key === 'onlyAvailable') setOnlyAvailable(false);
+    if (key === 'q') { setQuery((c) => ({...c, q: '', offset: 0})); setSearchDraft(''); return; }
+    if (key === 'categoryId') { setQuery((c) => ({...c, categoryId: '', offset: 0})); return; }
+    const sep = key.indexOf('::');
+    if (sep > 0) setServerFilter(key.slice(0, sep), key.slice(sep + 2), false);
   };
 
   const scrollToCatalog = () => {
@@ -1262,14 +1281,26 @@ export default function PublicStorefront() {
           <details className="ps-filter-section" open>
             <summary>{locale === 'en' ? 'Price range' : 'نطاق السعر'}</summary>
             <div className="ps-price-row">
-              <label className="ps-field"><span>{locale === 'en' ? 'From' : 'من'}</span><input type="number" min="0" value={priceMin} placeholder="0" onChange={(e) => { setPriceMin(e.target.value); setQuery((c) => ({...c, offset: 0})); }}/></label>
-              <label className="ps-field"><span>{locale === 'en' ? 'To' : 'إلى'}</span><input type="number" min="0" value={priceMax} placeholder="—" onChange={(e) => { setPriceMax(e.target.value); setQuery((c) => ({...c, offset: 0})); }}/></label>
+              <label className="ps-field"><span>{locale === 'en' ? 'From' : 'من'}</span><input type="number" min="0" value={query.filters.minPrice?.[0] || ''} placeholder="0" onChange={(e) => setServerFilter('minPrice', e.target.value, e.target.value !== '')}/></label>
+              <label className="ps-field"><span>{locale === 'en' ? 'To' : 'إلى'}</span><input type="number" min="0" value={query.filters.maxPrice?.[0] || ''} placeholder="—" onChange={(e) => setServerFilter('maxPrice', e.target.value, e.target.value !== '')}/></label>
             </div>
           </details>
           <details className="ps-filter-section" open>
-            <summary>{locale === 'en' ? 'Availability & catalog' : 'التوفر والكتالوج'}</summary>
-            <label className="ps-check"><input type="checkbox" checked={onlyAvailable} onChange={(e) => { setOnlyAvailable(e.target.checked); setQuery((c) => ({...c, offset: 0})); }}/><span>{locale === 'en' ? 'In stock only' : 'المتوفر فقط'}</span></label>
+            <summary>{locale === 'en' ? 'Availability' : 'التوفر'}</summary>
+            <label className="ps-check"><input type="checkbox" checked={(query.filters.inStock || []).includes('1')} onChange={(e) => setServerFilter('inStock', '1', e.target.checked)}/><span>{locale === 'en' ? 'In stock only' : 'المتوفر فقط'}</span></label>
           </details>
+          {optionGroups.map(([key, label, Icon]) => {
+            const options = (filterOptions[key] || []) as AnyRecord[];
+            if (!options.length) return null;
+            return <details className="ps-filter-section" key={key}>
+              <summary><span className="ps-summary-label"><Icon size={14}/>{label}</span></summary>
+              {options.slice(0, 24).map((opt) => <label className="ps-check" key={String(opt.value)}>
+                <input type="checkbox" checked={(query.filters[key] || []).includes(String(opt.value))}
+                  onChange={(e) => setServerFilter(key, String(opt.value), e.target.checked)}/>
+                <span>{key === 'productType' && locale !== 'en' ? (TYPE_LABELS[String(opt.value)] || String(opt.value)) : String(opt.value)}</span><span className="ps-count">{Number(opt.count || 0)}</span>
+              </label>)}
+            </details>;
+          })}
           <details className="ps-filter-section" open>
             <summary>{locale === 'en' ? 'Categories' : 'التصنيفات'}</summary>
           <label className="ps-field"><span>{locale === 'en' ? 'Category' : 'التصنيف'}</span>

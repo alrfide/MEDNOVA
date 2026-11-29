@@ -1,0 +1,48 @@
+/* MEDNOVA Store Dashboard */
+.sd-root{display:flex;flex-direction:column;gap:16px;--sd-navy:#0a2f4d;--sd-teal:#0fb5a4;--sd-ink:#15384f;--sd-muted:#71889a;--sd-line:#e4edf3;--sd-bg:#f6f9fb}
+.sd-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.sd-head h2{margin:0;font-size:21px;color:var(--sd-navy);letter-spacing:-.3px}
+.sd-head p{margin:4px 0 0;font-size:12px;color:var(--sd-muted);max-width:740px;line-height:1.7}
+.sd-actions{display:flex;gap:8px;flex-wrap:wrap}
+.sd-btn{display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:0 14px;border-radius:10px;border:1px solid var(--sd-line);background:#fff;color:var(--sd-navy);font-size:12px;font-weight:800;cursor:pointer;font-family:inherit}
+.sd-btn:hover{border-color:#a9d8d3;background:#f3fbfa}
+.sd-btn.primary{background:linear-gradient(135deg,#0a2f4d,#0d7d78);border-color:#0a2f4d;color:#fff}
+.sd-btn.sm{min-height:32px;padding:0 11px;font-size:11px}
+.sd-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:11px}
+.sd-stat{display:flex;align-items:center;gap:12px;padding:14px;border:1px solid var(--sd-line);border-radius:14px;background:#fff;box-shadow:0 6px 18px rgba(9,47,77,.05)}
+.sd-stat-icon{width:40px;height:40px;flex:none;border-radius:11px;display:grid;place-items:center;background:#e8f8f6;color:#0b8e83}
+.sd-stat:nth-child(2) .sd-stat-icon{background:#eaf2fb;color:#3f7cb5}
+.sd-stat:nth-child(3) .sd-stat-icon{background:#fff1e6;color:#d0801d}
+.sd-stat:nth-child(4) .sd-stat-icon{background:#fdeeee;color:#cf4b4b}
+.sd-stat:nth-child(5) .sd-stat-icon{background:#f1edfb;color:#6b54b5}
+.sd-stat:nth-child(6) .sd-stat-icon{background:#eaf7ef;color:#22875c}
+.sd-stat-body{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sd-stat-body span{font-size:10.5px;color:var(--sd-muted);font-weight:700}
+.sd-stat-body strong{font-size:20px;color:var(--sd-navy);line-height:1.25}
+.sd-stat-body small{font-size:10px;color:var(--sd-muted)}
+.sd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px;align-items:start}
+.sd-card{border:1px solid var(--sd-line);border-radius:14px;background:#fff;overflow:hidden;box-shadow:0 6px 18px rgba(9,47,77,.05)}
+.sd-card-head{padding:12px 15px;border-bottom:1px solid #eef4f8;background:linear-gradient(180deg,#fff,#fbfdfe);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.sd-card-head h3{margin:0;font-size:13.5px;color:var(--sd-navy)}
+.sd-card-head small{font-size:10px;color:var(--sd-muted)}
+.sd-card-body{padding:12px 15px}
+.sd-table{width:100%;border-collapse:collapse;font-size:11.5px}
+.sd-table th{text-align:right;padding:8px 9px;color:#617b8d;font-size:10px;background:#f2f8fb;white-space:nowrap}
+.sd-table td{padding:8px 9px;border-bottom:1px solid #eef4f8;color:#3c5b70;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.sd-table tbody tr:last-child td{border-bottom:0}
+.sd-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:9.5px;font-weight:800;background:#e9f8f6;color:#0b766f}
+.sd-badge.warn{background:#fff3e4;color:#9a6410}
+.sd-badge.bad{background:#fdeeee;color:#a33333}
+.sd-alert{display:flex;align-items:center;gap:10px;padding:11px 13px;border:1px solid var(--sd-line);border-radius:12px;background:#fff}
+.sd-alert b{font-size:18px;color:var(--sd-navy);display:block;line-height:1.2}
+.sd-alert span{font-size:10.5px;color:var(--sd-muted)}
+.sd-alerts{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;padding:13px}
+.sd-channel{display:flex;align-items:center;gap:12px}
+.sd-channel img{width:54px;height:54px;border-radius:12px;object-fit:contain;border:1px solid var(--sd-line);background:#f4f9fb}
+.sd-channel b{display:block;color:var(--sd-navy);font-size:13px}
+.sd-channel small{color:var(--sd-muted);font-size:11px}
+.sd-links{display:grid;gap:8px}
+.sd-links button{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--sd-line);border-radius:10px;background:#fff;color:var(--sd-navy);font-size:12px;font-weight:700;text-align:right;cursor:pointer}
+.sd-links button:hover{border-color:var(--sd-teal);background:#f3fbfa}
+.sd-empty{font-size:11.5px;color:var(--sd-muted);padding:14px;text-align:center}
+.sd-note{font-size:11px;color:var(--sd-muted);padding:10px 14px;border-top:1px solid #eef4f8;background:#fbfdfe;line-height:1.6}

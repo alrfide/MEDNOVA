@@ -139,6 +139,8 @@
 .ps-filter-section>summary{cursor:pointer;font-weight:800;font-size:12.5px;color:var(--ps-navy);display:flex;align-items:center;justify-content:space-between;padding:4px 0;list-style:none}
 .ps-filter-section>summary::-webkit-details-marker{display:none}
 .ps-filter-section>summary::after{content:'−';color:var(--ps-teal);font-size:15px}
+.ps-summary-label{display:inline-flex;align-items:center;gap:7px}
+.ps-summary-label svg{color:var(--ps-teal-dark)}
 .ps-filter-section:not([open])>summary::after{content:'+'}
 .ps-field{display:grid;gap:6px;font-size:11.5px;font-weight:700;color:#476477;margin-bottom:12px}
 .ps-field select,.ps-field input{width:100%;border:1px solid var(--ps-line);border-radius:10px;padding:9px 11px;background:#fff;color:var(--ps-ink);min-width:0;font-size:12px;outline:0}
