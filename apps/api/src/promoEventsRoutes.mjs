@@ -2,6 +2,7 @@
 // surface only: it validates the promo code against a published snapshot, never
 // accepts free-form text or identity, and never changes store data.
 import { z } from 'zod';
+import { observeBusiness } from './observability.mjs';
 
 const bad = (code, status = 400) => Object.assign(new Error(code), { code, status });
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -56,6 +57,7 @@ export function registerPromoEventsRoutes({ app, query, auth, allow }) {
     if (!published) throw bad('PROMO_NOT_PUBLISHED', 404);
     await query(`INSERT INTO storefront_promo_events(channel_code,page_slug,block_key,promo_code,event_type)
       VALUES($1,$2,$3,$4,$5)`, [channelCode, pageSlug, blockKey, promoCode, eventType]);
+    observeBusiness('promoEventsRecorded');
     res.status(201).json({ recorded: true });
   }));
 

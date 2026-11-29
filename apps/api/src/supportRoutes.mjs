@@ -4,6 +4,7 @@
 // signed-in buyers use their order ownership; staff decisions are audited.
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
+import { observeBusiness } from './observability.mjs';
 
 const bad = (code, status = 400) => Object.assign(new Error(code), { code, status });
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -128,6 +129,7 @@ export function registerSupportRoutes({ app, query, auth, allow, optionalAuth, w
     const messages = [{
       id: created.message.id, authorRole: 'customer', body: created.message.body, createdAt: created.message.created_at,
     }];
+    observeBusiness('supportCasesOpened');
     res.status(201).json({ case: publicCase({ ...created.row, order_no: order.order_no, order_status: order.status }, messages) });
   }));
 
@@ -273,6 +275,7 @@ export function registerSupportRoutes({ app, query, auth, allow, optionalAuth, w
       ]);
       return row;
     });
+    observeBusiness('supportDecisions');
     const messages = (await messagesFor([updated.id])).get(String(updated.id)) || [];
     res.json({ case: publicCase({ ...updated, order_no: found.order_no, order_status: found.order_status }, messages) });
   }));

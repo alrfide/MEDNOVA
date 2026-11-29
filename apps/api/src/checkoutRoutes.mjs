@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { resolveSalePrice, bestOfferDiscount, defaultChannelPriceListId } from './services/pricingEngine.mjs';
 import { assertProductsCompliant } from './services/complianceGate.mjs';
 import { insertOrderLines } from './services/orderLineUnits.mjs';
+import { observeBusiness } from './observability.mjs';
 
 const uuid = z.string().uuid();
 const round = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -439,6 +440,7 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
         return result;
       });
       if (created.__replay) return res.status(200).json(created.__replay);
+      observeBusiness('storeOrdersPlaced');
       res.status(201).json(created);
     } catch (e) {
       if (idem) await query("UPDATE idempotency_keys SET status='failed' WHERE key=$1 AND status='in_progress'", [idem]).catch(() => {});
@@ -527,6 +529,7 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
       ]);
       return result;
     });
+    observeBusiness('storeOrdersCancelled');
     res.json({ order: publicOrder(updated, [], [{ status: 'cancelled', note: null, created_at: new Date() }], { includeToken: Boolean(token) }) });
   }));
 

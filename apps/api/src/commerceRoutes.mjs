@@ -3,6 +3,7 @@
 // write requires a session + CSRF (enforced globally in index.ts).
 import { z } from 'zod';
 import { createHash, createHmac, randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
+import { observeBusiness } from './observability.mjs';
 
 const uuid = z.string().uuid();
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -281,16 +282,22 @@ export function registerCommerceRoutes({ app, query, withTransaction, auth, allo
   }));
 
   const stripeSignatureValid = (raw, header, secret) => {
-    const parts = String(header || '').split(',').reduce((acc, part) => {
-      const [key, value] = part.split('=');
-      if (key && value) acc[key] = value;
-      return acc;
-    }, {});
-    if (!parts.t || !parts.v1 || !secret) return false;
-    if (Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false;
-    const expected = createHmac('sha256', secret).update(`${parts.t}.${raw}`).digest('hex');
-    const a = Buffer.from(expected); const b = Buffer.from(parts.v1);
-    return a.length === b.length && timingSafeEqual(a, b);
+    if (!Buffer.isBuffer(raw) || raw.length === 0 || raw.length > 1024 * 1024 || !secret) return false;
+    const parts = String(header || '').split(',').map((part) => {
+      const index = part.indexOf('=');
+      return index > 0 ? [part.slice(0, index).trim(), part.slice(index + 1).trim()] : null;
+    }).filter(Boolean);
+    const timestamps = parts.filter(([key]) => key === 't').map(([, value]) => value);
+    const signatures = parts.filter(([key]) => key === 'v1').map(([, value]) => value);
+    if (timestamps.length !== 1 || !/^\d{1,12}$/.test(timestamps[0]) || signatures.length === 0) return false;
+    const timestamp = Number(timestamps[0]);
+    if (!Number.isSafeInteger(timestamp) || Math.abs(Date.now() / 1000 - timestamp) > 300) return false;
+    const expected = createHmac('sha256', secret).update(`${timestamp}.`).update(raw).digest();
+    return signatures.some((value) => {
+      if (!/^[a-fA-F0-9]{64}$/.test(value)) return false;
+      const actual = Buffer.from(value, 'hex');
+      return actual.length === expected.length && timingSafeEqual(actual, expected);
+    });
   };
 
   app.post('/api/account/orders/:id/payments', auth, allow('buyer', 'admin'), guarded(async (req, res) => {
@@ -398,8 +405,10 @@ export function registerCommerceRoutes({ app, query, withTransaction, auth, allo
   // Stripe webhook: raw body is mounted before express.json in index.ts.
   app.post('/api/webhooks/stripe', guarded(async (req, res) => {
     const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
-    if (!stripeSignatureValid(raw, req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET))
+    if (!stripeSignatureValid(raw, req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET)) {
+      observeBusiness('webhookSignatureRejected');
       return fail(res, 401, 'INVALID_WEBHOOK_SIGNATURE');
+    }
     let event;
     try { event = JSON.parse(raw.toString('utf8')); } catch { return fail(res, 400, 'INVALID_WEBHOOK_PAYLOAD'); }
     const eventId = String(event.id || '');
@@ -412,6 +421,7 @@ export function registerCommerceRoutes({ app, query, withTransaction, auth, allo
         VALUES(NULL,'stripe',$1,$2,$3) ON CONFLICT (provider_code,event_id) DO NOTHING RETURNING id`,
       [eventId, type, JSON.stringify({ sessionId: session })])).rows[0];
       if (!claimed) return { replay: true };
+      observeBusiness('webhookEventsClaimed');
       let attempt = null;
       if (session) attempt = (await client.query('SELECT * FROM payment_attempts WHERE provider_session_id=$1', [session])).rows[0];
       if (attempt && type === 'checkout.session.completed') {

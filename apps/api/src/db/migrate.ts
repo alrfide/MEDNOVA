@@ -40,7 +40,8 @@ const migrations=[
   {version:'033_quote_to_delivery',file:path.resolve(here,'../../migrations/033_quote_to_delivery.sql')},
   {version:'034_store_checkout_and_orders',file:path.resolve(here,'../../migrations/034_store_checkout_and_orders.sql')},
   {version:'035_storefront_merchandising',file:path.resolve(here,'../../migrations/035_storefront_merchandising.sql')},
-  {version:'036_store_support_center',file:path.resolve(here,'../../migrations/036_store_support_center.sql')}
+  {version:'036_store_support_center',file:path.resolve(here,'../../migrations/036_store_support_center.sql')},
+  {version:'037_storefront_rls_hardening',file:path.resolve(here,'../../migrations/037_storefront_rls_hardening.sql')}
 ];
 export async function migrate(){
  if(!pool) throw new Error('DATABASE_NOT_CONFIGURED');
