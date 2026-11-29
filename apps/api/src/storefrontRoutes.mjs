@@ -3,7 +3,7 @@
 // exception is a time-limited preview token issued by an admin.
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { publishedModules, draftModules } from './services/productContent.mjs';
+import { publishedModules, draftModules, safeMediaUrl } from './services/productContent.mjs';
 
 const uuid = z.string().uuid();
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -14,6 +14,65 @@ const parseJ = (value) => {
 };
 const scalar = (value) => (value !== null && typeof value === 'object' ? JSON.stringify(value) : value);
 const hashPreviewToken = (token) => createHash('sha256').update(String(token)).digest('hex');
+
+const GALLERY_LIMIT = 12;
+const GENERATED_SKU = /^[A-Za-z0-9._-]{1,80}$/;
+const localizedAlt = (ar, en) => ({
+  ar: String(ar || '').slice(0, 200),
+  en: String(en || ar || '').slice(0, 200),
+});
+
+// The gallery is additive metadata for the already-gated product detail read.
+// Every source is passed through the same allowlist used by published rich
+// content, so a stored `data:`/`//host` value can never become an image src.
+export function buildProductGallery(item, rawImages, purchaseOptions = [], contentModules = []) {
+  const media = [];
+  const seen = new Set();
+  const nameAr = String(item?.name || '');
+  const nameEn = String(item?.name_en || nameAr);
+  const add = (src, alt, kind) => {
+    const safe = safeMediaUrl(src);
+    if (!safe || seen.has(safe)) return;
+    seen.add(safe);
+    media.push({ src: safe, alt, kind });
+  };
+
+  add(item?.main_image, localizedAlt(nameAr, nameEn), 'hero');
+
+  const curated = Array.isArray(rawImages) ? rawImages : (() => {
+    const parsed = parseJ(rawImages);
+    return Array.isArray(parsed) ? parsed : [];
+  })();
+  for (const entry of curated.slice(0, GALLERY_LIMIT)) {
+    const value = entry && typeof entry === 'object' ? (entry.src ?? entry.url) : entry;
+    const alt = entry && typeof entry === 'object' && entry.alt
+      ? localizedAlt(entry.alt, entry.alt)
+      : localizedAlt(nameAr, nameEn);
+    add(value, alt, 'catalog');
+  }
+
+  // Local generated views exist only for SKUs linked by the image generator;
+  // products with an uploaded hero image are never given a missing file.
+  const sku = String(item?.sku || '');
+  const hero = String(item?.main_image || '');
+  if (GENERATED_SKU.test(sku) && hero === `/images/products/${sku}.svg`) {
+    add(`/images/products/${sku}-detail.svg`,
+      localizedAlt(`${nameAr} — تفاصيل`, `${nameEn} — detail`), 'detail');
+    add(`/images/products/${sku}-package.svg`,
+      localizedAlt(`${nameAr} — العبوة`, `${nameEn} — pack`), 'package');
+  }
+
+  for (const option of purchaseOptions.slice(0, GALLERY_LIMIT)) {
+    if (!option?.image) continue;
+    add(option.image, localizedAlt(option.name || nameAr, option.nameEn || nameEn), 'variant');
+  }
+  for (const module of contentModules.slice(0, GALLERY_LIMIT)) {
+    if (module?.moduleType !== 'image' || !module.config?.src) continue;
+    const alt = String(module.config.alt || module.title || nameAr);
+    add(module.config.src, localizedAlt(alt, module.config.alt || module.titleEn || nameEn), 'content');
+  }
+  return media.slice(0, GALLERY_LIMIT);
+}
 
 export function registerStorefrontRoutes({ app, query }) {
   // Per-token failed-attempt limiter (in-process). The global API limiter still applies.
@@ -572,6 +631,11 @@ export function registerStorefrontRoutes({ app, query }) {
     const contentModules = await publishedModules(query, req.params.id, channel?.id);
     const [item] = await applyChannelPrices(channel, [row]);
     const purchaseOptions = await purchaseOptionsFor(req.params.id, item);
-    res.json({ item: { ...item, display, customAttributes, documents, contentModules, purchaseOptions }, channel: publicChannel(channel) });
+    // Curated images are optional authoring metadata. Generated views and
+    // published image modules complete the gallery without any new DB writes.
+    const storedImages = (await query('SELECT images FROM products WHERE id=$1', [req.params.id])).rows[0]?.images;
+    const media = buildProductGallery(item, storedImages, purchaseOptions, contentModules);
+    res.json({ item: { ...item, display, customAttributes, documents, contentModules,
+      media, images: media.map((entry) => entry.src), purchaseOptions }, channel: publicChannel(channel) });
   }));
 }

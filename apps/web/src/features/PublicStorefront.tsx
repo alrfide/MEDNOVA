@@ -741,6 +741,7 @@ export default function PublicStorefront() {
     setDetailError('');
     setDetailQty(1);
     setSelectedOptionId('base');
+    setGalleryIndex(0);
     apiRequest(`/api/store/products/${encodeURIComponent(detailId)}?channel=${encodeURIComponent(channelCode)}`)
       .then((data: any) => {
         if (!alive) return;
@@ -780,33 +781,8 @@ export default function PublicStorefront() {
     return () => { alive = false; };
   }, [detail, channelCode]);
 
-  // Keyboard shortcuts mirror the familiar storefront shell: / focuses search,
-  // c/f open cart/favourites, ? shows hints, Escape closes any overlay. They are
-  // ignored while typing in a field so Arabic text entry is never interrupted.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setDetailId(''); setCartOpen(false); setFavoritesOpen(false); setCompareOpen(false); setShortcutHelp(false);
-        return;
-      }
-      const target = event.target as HTMLElement | null;
-      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
-      if (event.metaKey || event.ctrlKey) {
-        if (event.key.toLowerCase() === 'k') {
-          event.preventDefault();
-          document.getElementById('ps-search')?.focus();
-        }
-        return;
-      }
-      if (event.altKey) return;
-      if (event.key === '/') { event.preventDefault(); document.getElementById('ps-search')?.focus(); }
-      else if (event.key.toLowerCase() === 'c') setCartOpen(true);
-      else if (event.key.toLowerCase() === 'f') setFavoritesOpen(true);
-      else if (event.key === '?') setShortcutHelp((current) => !current);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  // Keyboard shortcuts are registered after the gallery helpers below so
+  // Arrow keys can move between product images while the modal is open.
 
   const addToCart = useCallback((product: AnyRecord, qty: number = 1, option: AnyRecord | null = null) => {
     const amount = Math.max(1, Math.min(9999, Math.round(Number(qty) || 1)));
@@ -913,12 +889,74 @@ export default function PublicStorefront() {
   };
   const favoriteIds = useMemo(() => favorites.map((item) => item.productId), [favorites]);
   const compareIds = useMemo(() => compare.map((item) => item.productId), [compare]);
-  const galleryImages = useMemo(() => {
+  // The detail API returns sanitized media objects (generated views, curated
+  // images, variants and published image modules). Older/shareable payloads
+  // with only `images` still work through the same narrow image allowlist.
+  const galleryMedia = useMemo(() => {
+    const productName = locale === 'en' && textOf(detail?.name_en, 'en')
+      ? textOf(detail.name_en, 'en') : textOf(detail?.name, locale);
+    const fromApi = Array.isArray(detail?.media) ? detail.media.map((entry: any) => {
+      const src = normalizeImage(entry?.src ?? entry?.url ?? entry);
+      if (!src) return null;
+      return {
+        src,
+        alt: textOf(entry?.alt, locale) || productName,
+        kind: String(entry?.kind || 'image'),
+      };
+    }).filter(Boolean) : [];
+    if (fromApi.length) return fromApi.slice(0, 12);
     const raw = Array.isArray(detail?.images) ? detail.images : [];
     const extra = typeof detail?.images === 'string' ? (() => { try { return JSON.parse(detail.images); } catch { return []; } })() : [];
     const all = [...raw, ...(Array.isArray(extra) ? extra : []), detail?.main_image];
-    return [...new Set(all.map((item: any) => normalizeImage(item)).filter(Boolean))];
-  }, [detail]);
+    return [...new Set(all.map((item: any) => normalizeImage(item)).filter(Boolean))]
+      .slice(0, 12)
+      .map((src) => ({ src, alt: productName, kind: 'image' }));
+  }, [detail, locale]);
+  const galleryImages = useMemo(() => galleryMedia.map((item) => item.src), [galleryMedia]);
+  const activeGallery = galleryMedia[Math.min(galleryIndex, Math.max(galleryMedia.length - 1, 0))] || null;
+  const selectGalleryImage = useCallback((index: number) => {
+    if (!detailId || index < 0 || index >= galleryImages.length) return;
+    setGalleryIndex(index);
+    // Anonymous, bounded counter: no identity, URL or free-form data.
+    reportInteraction('module_click', detailId, undefined, 'image');
+  }, [detailId, galleryImages.length, reportInteraction]);
+
+  // Keyboard shortcuts mirror the familiar storefront shell: / focuses search,
+  // c/f open cart/favourites, ? shows hints, Escape closes any overlay, and the
+  // arrow keys move through the product gallery. Typing fields are never
+  // interrupted, so Arabic text entry stays untouched.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setDetailId(''); setCartOpen(false); setFavoritesOpen(false); setCompareOpen(false); setShortcutHelp(false);
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const typing = target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
+      if (typing) return;
+      if (detailId && galleryImages.length > 1
+        && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        event.preventDefault();
+        const step = event.key === 'ArrowRight' ? 1 : -1;
+        selectGalleryImage((galleryIndex + step + galleryImages.length) % galleryImages.length);
+        return;
+      }
+      if (event.metaKey || event.ctrlKey) {
+        if (event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          document.getElementById('ps-search')?.focus();
+        }
+        return;
+      }
+      if (event.altKey) return;
+      if (event.key === '/') { event.preventDefault(); document.getElementById('ps-search')?.focus(); }
+      else if (event.key.toLowerCase() === 'c') setCartOpen(true);
+      else if (event.key.toLowerCase() === 'f') setFavoritesOpen(true);
+      else if (event.key === '?') setShortcutHelp((current) => !current);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailId, galleryIndex, galleryImages.length, selectGalleryImage]);
   const cartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
   const subtotal = cart.reduce((sum, line) => sum + line.quantity * Number(line.price || 0), 0);
   // Real, counted values from the catalog itself — these drive the new
@@ -1971,16 +2009,23 @@ export default function PublicStorefront() {
           <h2>{locale === 'en' && textOf(detail.name_en, 'en') ? textOf(detail.name_en, 'en') : textOf(detail.name, locale)}</h2>
           <div className="ps-detail-meta">
             <div className="ps-gallery">
-              {galleryImages.length > 0
-                ? <img src={galleryImages[Math.min(galleryIndex, galleryImages.length - 1)]} alt=""/>
+              {activeGallery
+                ? <img id="ps-gallery-image" src={activeGallery.src} alt={activeGallery.alt || textOf(detail.name, locale)}/>
                 : <span className="ps-card-icon"><Package size={32}/></span>}
               {galleryImages.length > 1 && <div className="ps-gallery-thumbs" role="tablist"
+                aria-controls="ps-gallery-image"
                 aria-label={locale === 'en' ? 'Product images' : 'صور المنتج'}>
-                {galleryImages.map((src: string, index: number) => <button type="button" role="tab"
-                  aria-selected={index === galleryIndex} key={src} onClick={() => setGalleryIndex(index)}>
-                  <img src={src} alt={`${locale === 'en' ? 'Image' : 'صورة'} ${index + 1}`} loading="lazy"/>
+                {galleryMedia.map((item, index: number) => <button type="button" role="tab"
+                  aria-selected={index === galleryIndex} aria-controls="ps-gallery-image"
+                  tabIndex={index === galleryIndex ? 0 : -1} key={item.src}
+                  aria-label={`${locale === 'en' ? 'Image' : 'صورة'} ${index + 1}: ${item.alt}`}
+                  onClick={() => selectGalleryImage(index)}>
+                  <img src={item.src} alt="" loading="lazy"/>
                 </button>)}
               </div>}
+              {galleryImages.length > 1 && <span className="ps-gallery-caption" aria-live="polite">
+                {activeGallery?.alt} · {galleryIndex + 1}/{galleryImages.length}
+              </span>}
             </div>
             <div><span className="ps-chip">{textOf(detail.category, locale)}</span><small dir="ltr">{textOf(selectedOption?.sku || detail.sku, locale)}</small>
               {(detail.rx_required || String(detail.controlled_schedule || 'none') !== 'none') && <span className="ps-compliance-badge">

@@ -306,6 +306,7 @@
 .ps-gallery-thumbs button{width:48px;height:48px;padding:3px;border:1px solid var(--ps-line);background:#fff;border-radius:9px}
 .ps-gallery-thumbs button[aria-selected="true"]{border-color:var(--ps-teal);box-shadow:0 0 0 3px rgba(15,181,164,.18)}
 .ps-gallery-thumbs img{width:100%;height:100%;object-fit:contain}
+.ps-gallery-caption{font-size:11px;line-height:1.5;color:var(--ps-muted)}
 .ps-rating-summary{display:flex;align-items:center;gap:9px;margin:9px 0 14px}
 .ps-rating-summary b{font-size:21px;color:var(--ps-navy)}
 .ps-rating-summary small{color:var(--ps-muted)}

@@ -36,6 +36,10 @@ function safeUrl(value) {
   return '';
 }
 
+// Public gallery sources use the same narrow allowlist as rich-content images:
+// absolute http(s) or one leading slash, never data:, //host or backslashes.
+export const safeMediaUrl = (value) => safeUrl(value);
+
 // Embed URLs are constructed here from a provider + validated id. The client
 // never supplies markup, scripts, or arbitrary URLs.
 export function embedUrlFor(provider, videoId) {

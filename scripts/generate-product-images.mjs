@@ -1,4 +1,6 @@
-// Generate one clean local SVG product image per catalog product and set products.main_image.
+// Generate three clean local SVG views per catalog product and set products.main_image.
+// The extra views are derived from the same SKU/icon so the public gallery can
+// show more than one image without any DB schema or seed data change.
 // Usage: DATABASE_URL=... node scripts/generate-product-images.mjs
 import pg from 'pg';
 import fs from 'node:fs';
@@ -50,17 +52,54 @@ const pickIcon = (name, category) => {
   return 'box';
 };
 
-const svgFor = (p, index) => {
-  const [bg1, bg2, ink] = THEMES[index % THEMES.length];
+const VIEWS = [
+  { suffix: '', kind: 'hero', offset: 0 },
+  { suffix: '-detail', kind: 'detail', offset: 1 },
+  { suffix: '-package', kind: 'package', offset: 3 },
+];
+
+const svgFor = (p, index, view) => {
+  const [bg1, bg2, ink] = THEMES[(index + view.offset) % THEMES.length];
   const iconKey = pickIcon(p.name, p.category);
   const label = String(p.name || '').trim().slice(0, 34);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480" role="img" aria-label="${esc(p.name)}">
+  const sku = esc(p.sku);
+  const name = esc(p.name);
+  const icon = ICONS[iconKey];
+
+  if (view.kind === 'detail') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480" role="img" aria-label="${name} — تفاصيل">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bg1}"/><stop offset="1" stop-color="${bg2}"/></linearGradient></defs>
+<rect width="480" height="480" rx="28" fill="url(#g)"/>
+<circle cx="240" cy="196" r="158" fill="#ffffff" opacity="0.55"/>
+<circle cx="240" cy="196" r="112" fill="none" stroke="${ink}" stroke-width="1" opacity="0.18"/>
+<g transform="translate(116,72) scale(5.0)" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icon}</g>
+<text x="240" y="386" text-anchor="middle" font-family="Cairo, Arial, sans-serif" font-size="22" font-weight="700" fill="${ink}">${esc(label)}</text>
+<text x="240" y="420" text-anchor="middle" font-family="Cairo, Arial, sans-serif" font-size="15" fill="${ink}" opacity="0.85">تفاصيل المنتج · ${sku}</text>
+</svg>`;
+  }
+
+  if (view.kind === 'package') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480" role="img" aria-label="${name} — العبوة">
+<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="${bg1}"/><stop offset="1" stop-color="${bg2}"/></linearGradient></defs>
+<rect width="480" height="480" rx="28" fill="url(#g)"/>
+<rect x="104" y="62" width="272" height="330" rx="22" fill="#ffffff" opacity="0.74"/>
+<rect x="104" y="62" width="272" height="62" rx="22" fill="${ink}" opacity="0.12"/>
+<text x="240" y="102" text-anchor="middle" font-family="Arial, sans-serif" font-size="19" font-weight="800" letter-spacing="2" fill="${ink}">MEDNOVA</text>
+<g transform="translate(184,142) scale(1.75)" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icon}</g>
+<text x="240" y="300" text-anchor="middle" font-family="Cairo, Arial, sans-serif" font-size="20" font-weight="700" fill="${ink}">${esc(label)}</text>
+<line x1="150" y1="326" x2="330" y2="326" stroke="${ink}" stroke-width="1" opacity="0.35"/>
+<text x="240" y="360" text-anchor="middle" font-family="monospace" font-size="17" fill="${ink}">${sku}</text>
+</svg>`;
+  }
+
+  // Hero view keeps the original stable filename and appearance.
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" viewBox="0 0 480 480" role="img" aria-label="${name}">
 <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bg1}"/><stop offset="1" stop-color="${bg2}"/></linearGradient></defs>
 <rect width="480" height="480" rx="28" fill="url(#g)"/>
 <circle cx="240" cy="200" r="145" fill="#ffffff" opacity="0.45"/>
-<g transform="translate(120,90) scale(3.6)" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[iconKey]}</g>
+<g transform="translate(120,90) scale(3.6)" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icon}</g>
 <text x="240" y="370" text-anchor="middle" font-family="Cairo, Arial, sans-serif" font-size="24" font-weight="700" fill="${ink}">${esc(label)}</text>
-<text x="240" y="404" text-anchor="middle" font-family="monospace" font-size="18" fill="${ink}" opacity="0.85">${esc(p.sku)}</text>
+<text x="240" y="404" text-anchor="middle" font-family="monospace" font-size="18" fill="${ink}" opacity="0.85">${sku}</text>
 </svg>`;
 };
 
@@ -68,10 +107,15 @@ const { rows } = await pool.query(`SELECT p.id, p.sku, p.name, COALESCE(c.name,'
   FROM products p LEFT JOIN categories c ON c.id=p.category_id ORDER BY p.sku`);
 let count = 0;
 for (const [i, p] of rows.entries()) {
-  const file = path.join(OUT, `${p.sku}.svg`);
-  fs.writeFileSync(file, svgFor(p, i), 'utf8');
-  await pool.query('UPDATE products SET main_image=$1 WHERE id=$2', [`/images/products/${p.sku}.svg`, p.id]);
+  for (const view of VIEWS) {
+    const file = path.join(OUT, `${p.sku}${view.suffix}.svg`);
+    fs.writeFileSync(file, svgFor(p, i, view), 'utf8');
+  }
+  // Only link the hero. Same-value updates are skipped so regeneration is a
+  // no-op for the database and the restorable seed snapshot stays unchanged.
+  await pool.query('UPDATE products SET main_image=$1 WHERE id=$2 AND (main_image IS DISTINCT FROM $1)',
+    [`/images/products/${p.sku}.svg`, p.id]);
   count++;
 }
-console.log(`Generated ${count} product images and linked them in the database.`);
+console.log(`Generated ${count * VIEWS.length} product images (${count} products × ${VIEWS.length} views) and linked the heroes in the database.`);
 await pool.end();
