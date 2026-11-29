@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {GitCompareArrows, Globe2, Headphones, Heart, Languages, LayoutDashboard, LayoutGrid, List, MapPin, Package, Phone, RotateCcw, Search, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Star, ThumbsUp, Truck, X} from 'lucide-react';
+import {FileText, GitCompareArrows, Globe2, Headphones, Heart, Languages, LayoutDashboard, LayoutGrid, List, MapPin, Package, Phone, RotateCcw, Search, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Star, ThumbsUp, Truck, X} from 'lucide-react';
 import {apiRequest} from '../api/client.mjs';
 import {
   BUYER_CART_KEY, GUEST_CART_KEY, clampQuantity, loadGuestCart, saveGuestCart, loadBuyerCart, saveBuyerCart,
@@ -210,11 +210,12 @@ function useReviewSummaries(items: AnyRecord[], channelCode: string): Record<str
   return summaries;
 }
 
-function ProductCard({product, locale, currency, inCart, favorite, comparing, rating, onOpen, onAdd, onFavorite, onCompare}: {
+function ProductCard({product, locale, currency, inCart, favorite, comparing, rating, onOpen, onAdd, onFavorite, onCompare, onQuote}: {
   product: AnyRecord; locale: string; currency: string; inCart: number; favorite: boolean; comparing: boolean;
   rating?: AnyRecord;
   onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void;
   onFavorite: (product: AnyRecord) => void; onCompare: (product: AnyRecord) => void;
+  onQuote?: (product: AnyRecord) => void;
 }) {
   const name = locale === 'en' && textOf(product.name_en, 'en') ? textOf(product.name_en, 'en') : textOf(product.name, locale);
   const available = Number(product.available ?? 0);
@@ -255,15 +256,19 @@ function ProductCard({product, locale, currency, inCart, favorite, comparing, ra
           ? (locale === 'en' ? 'Comparing' : 'في المقارنة')
           : (locale === 'en' ? 'Compare' : 'قارن')}
       </button>
+      {onQuote && <button type="button" className="ps-quote-btn" onClick={() => onQuote(product)}>
+        <FileText size={13}/>{locale === 'en' ? 'Request a quote' : 'طلب سعر'}
+      </button>}
     </div>
   </article>;
 }
 
-function ProductCollection({source, locale, currency, variant, cart, channelCode, favorites, compareIds, onOpen, onAdd, onFavorite, onCompare}: {
+function ProductCollection({source, locale, currency, variant, cart, channelCode, favorites, compareIds, onOpen, onAdd, onFavorite, onCompare, onQuote}: {
   source: AnyRecord; locale: string; currency: string; variant: 'grid' | 'carousel';
   cart: CartLine[]; channelCode: string; favorites: string[]; compareIds: string[];
   onOpen: (id: string) => void; onAdd: (product: AnyRecord) => void;
   onFavorite: (product: AnyRecord) => void; onCompare: (product: AnyRecord) => void;
+  onQuote?: (product: AnyRecord) => void;
 }) {
   const [result, setResult] = useState<CatalogResponse>({items: [], total: 0, limit: 0, offset: 0});
   const [error, setError] = useState('');
@@ -284,7 +289,7 @@ function ProductCollection({source, locale, currency, variant, cart, channelCode
       inCart={cart.find((line) => line.productId === product.id)?.quantity || 0}
       favorite={favorites.includes(String(product.id))} comparing={compareIds.includes(String(product.id))}
       rating={ratings[String(product.id)]}
-      onOpen={onOpen} onAdd={onAdd} onFavorite={onFavorite} onCompare={onCompare}/>)}
+      onOpen={onOpen} onAdd={onAdd} onFavorite={onFavorite} onCompare={onCompare} onQuote={onQuote}/>)}
     {!error && !result.items.length && <p className="ps-empty" role="status">{locale === 'en' ? 'No products to show yet.' : 'لا توجد منتجات لعرضها حالياً.'}</p>}
   </div>;
 }
@@ -338,6 +343,12 @@ export default function PublicStorefront() {
   const [catalogView, setCatalogView] = useState<'grid' | 'list'>('grid');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [detailQty, setDetailQty] = useState(1);
+  const [quoteProduct, setQuoteProduct] = useState<any>(null);
+  const [quoteQty, setQuoteQty] = useState('10');
+  const [quoteNotes, setQuoteNotes] = useState('');
+  const [quoteOrg, setQuoteOrg] = useState('');
+  const [quoteOrgs, setQuoteOrgs] = useState<AnyRecord[]>([]);
+  const [quoteBusy, setQuoteBusy] = useState(false);
 
   const channel = useMemo(() => asObject(pageData?.channel ?? bootstrap?.channel ?? DEFAULT_CHANNEL), [pageData, bootstrap]);
   const channelLocale = /^en(-|_|$)/i.test(String(channel.locale || '')) ? 'en' : 'ar';
@@ -709,6 +720,28 @@ export default function PublicStorefront() {
       setReviews((current) => current.map((item) => item.id === reviewId ? {...item, helpful_count: data.helpfulCount} : item));
     } catch { /* keep the last known count */ }
   }, [signedIn]);
+  useEffect(() => {
+    apiRequest('/api/store/quote-organizations').then((d: any) => {
+      setQuoteOrgs(d.items || []);
+      setQuoteOrg((current) => current || (d.items || [])[0]?.id || '');
+    }).catch(() => {});
+  }, []);
+  const submitQuote = async () => {
+    if (!quoteProduct || !quoteOrg || !Number(quoteQty)) {
+      setNotice(locale === 'en' ? 'Select an organisation and a quantity.' : 'اختر المنشأة وأدخل الكمية.');
+      return;
+    }
+    setQuoteBusy(true);
+    try {
+      await apiRequest('/api/store/quotes', { method: 'POST', body: {
+        organizationId: quoteOrg, notes: quoteNotes || undefined,
+        lines: [{ productId: quoteProduct.id, quantity: Number(quoteQty), notes: quoteNotes || undefined }],
+      }});
+      setNotice(locale === 'en' ? 'Price request sent. Our sales team will reply shortly.' : 'تم إرسال طلب السعر — سيرد عليك فريق المبيعات قريباً.');
+      setQuoteProduct(null); setQuoteNotes(''); setQuoteQty('10');
+    } catch (e: any) { setNotice(locale === 'en' ? 'Could not send the request: ' + e.message : 'تعذر إرسال الطلب: ' + e.message); }
+    finally { setQuoteBusy(false); }
+  };
   const favoriteIds = useMemo(() => favorites.map((item) => item.productId), [favorites]);
   const compareIds = useMemo(() => compare.map((item) => item.productId), [compare]);
   const galleryImages = useMemo(() => {
@@ -925,7 +958,7 @@ export default function PublicStorefront() {
         {heading}{body && <p className="ps-muted">{body}</p>}
         <ProductCollection source={source} locale={locale} currency={currency} variant={type === 'product_carousel' ? 'carousel' : 'grid'}
           cart={cart} channelCode={channelCode} favorites={favoriteIds} compareIds={compareIds}
-          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare}/>
+          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>
         {renderCta(config)}
       </section>;
     }
@@ -1268,7 +1301,7 @@ export default function PublicStorefront() {
           locale={locale} currency={currency} favorite={isFavorite(favorites, item.productId)}
           comparing={isComparing(compare, item.productId)}
           inCart={cart.find((line) => line.productId === item.productId)?.quantity || 0}
-          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare}/>)}</div>
+          onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>)}</div>
       </section>}
 
       <div className="ps-catalog-layout">
@@ -1384,7 +1417,7 @@ export default function PublicStorefront() {
                 inCart={cart.find((line) => line.productId === product.id)?.quantity || 0}
                 favorite={isFavorite(favorites, String(product.id))} comparing={isComparing(compare, String(product.id))}
                 rating={catalogRatings[String(product.id)]}
-                onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare}/>)}
+                onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>)}
             </div>
               : <p className="ps-empty" role="status">{locale === 'en' ? 'No products match your filters.' : 'لا توجد منتجات تطابق التصفية المحددة.'}</p>}
           {catalog.total > query.limit && <div className="ps-pagination">
@@ -1653,6 +1686,33 @@ export default function PublicStorefront() {
           <p className="ps-muted">{locale === 'en' ? 'Prices are confirmed on the server after sign in.' : 'يُعاد تأكيد الأسعار من الخادم بعد تسجيل الدخول.'}</p>
         </div>
       </aside>
+    </div>}
+
+    {quoteProduct && <div className="ps-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setQuoteProduct(null); }}>
+      <section className="ps-modal ps-quote-modal" role="dialog" aria-modal="true" aria-label={locale === 'en' ? 'Request a quote' : 'طلب سعر'}>
+        <button type="button" className="ps-close" onClick={() => setQuoteProduct(null)} aria-label={locale === 'en' ? 'Close' : 'إغلاق'}><X size={19}/></button>
+        <h2><FileText size={18}/>{locale === 'en' ? 'Request a quotation' : 'طلب عرض سعر'}</h2>
+        <div className="ps-quote-product">
+          {normalizeImage(quoteProduct.main_image) && <img src={normalizeImage(quoteProduct.main_image)} alt=""/>}
+          <div><b>{locale === 'en' ? textOf(quoteProduct.name_en, 'en') || textOf(quoteProduct.name, locale) : textOf(quoteProduct.name, locale)}</b>
+            <small dir="ltr">{textOf(quoteProduct.sku, locale)}</small></div>
+        </div>
+        <div className="ps-quote-form">
+          <label><span>{locale === 'en' ? 'Customer organisation' : 'المنشأة الطالبة'}</span>
+            <select value={quoteOrg} onChange={(e) => setQuoteOrg(e.target.value)}>
+              <option value="">{locale === 'en' ? 'Select…' : 'اختر المنشأة…'}</option>
+              {quoteOrgs.map((o) => <option key={o.id} value={o.id}>{textOf(o.name, locale)}</option>)}
+            </select></label>
+          <label><span>{locale === 'en' ? 'Quantity' : 'الكمية المطلوبة'}</span>
+            <input type="number" min="1" value={quoteQty} onChange={(e) => setQuoteQty(e.target.value)}/></label>
+          <label><span>{locale === 'en' ? 'Notes' : 'ملاحظات'}</span>
+            <textarea rows={3} value={quoteNotes} placeholder={locale === 'en' ? 'Delivery date, packaging, registration…' : 'موعد التسليم، التعبئة، التسجيل…'} onChange={(e) => setQuoteNotes(e.target.value)}/></label>
+          <button type="button" className="ps-primary" disabled={quoteBusy} onClick={() => void submitQuote()}>
+            {quoteBusy ? (locale === 'en' ? 'Sending…' : 'جارٍ الإرسال…') : (locale === 'en' ? 'Send request' : 'إرسال الطلب')}
+          </button>
+          <p className="ps-muted">{locale === 'en' ? 'Our sales team will reply with a formal quotation.' : 'سيرد عليك فريق المبيعات بعرض سعر رسمي.'}</p>
+        </div>
+      </section>
     </div>}
   </div>;
 }

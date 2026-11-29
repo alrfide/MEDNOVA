@@ -167,6 +167,18 @@
 .ps-view button{width:32px;height:32px;border:0;border-radius:7px;background:transparent;color:#8095a4;display:grid;place-items:center}
 .ps-view button.on{background:#e9f8f6;color:var(--ps-teal-dark)}
 .ps-active-filters{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
+.ps-quote-btn{display:inline-flex;align-items:center;gap:5px;border:1px solid #cfe7e6;background:#eefaf9;color:#0b766f;border-radius:8px;padding:6px 9px;font-size:10.5px;font-weight:800;justify-self:start;transition:.15s}
+.ps-quote-btn:hover{background:var(--ps-navy);border-color:var(--ps-navy);color:#fff}
+.ps-quote-modal{width:min(100%,520px)}
+.ps-quote-modal h2{display:flex;align-items:center;gap:8px}
+.ps-quote-product{display:flex;align-items:center;gap:12px;padding:11px;border:1px solid var(--ps-line);border-radius:12px;background:#fbfdfe}
+.ps-quote-product img{width:56px;height:56px;object-fit:contain;background:#f1f7fa;border-radius:9px}
+.ps-quote-product b{display:block;color:var(--ps-navy);font-size:13px}
+.ps-quote-product small{color:var(--ps-muted);font-size:10.5px}
+.ps-quote-form{display:grid;gap:10px;margin-top:14px}
+.ps-quote-form label{display:grid;gap:5px;font-size:11.5px;font-weight:700;color:#476477}
+.ps-quote-form select,.ps-quote-form input,.ps-quote-form textarea{border:1px solid var(--ps-line);border-radius:10px;padding:9px 11px;font:inherit;font-size:12px;color:var(--ps-navy);background:#fff;outline:0}
+.ps-quote-form .ps-primary{justify-self:start}
 .ps-active-filter{display:inline-flex;align-items:center;gap:6px;border:1px solid #bfe4df;background:#eaf8f6;color:#0b766f;border-radius:20px;padding:5px 10px;font-size:11px;font-weight:700}
 .ps-active-filter button{border:0;background:transparent;color:inherit;display:grid;place-items:center;padding:0}
 .ps-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:15px}
