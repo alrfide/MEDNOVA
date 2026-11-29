@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isGtinValid } from './services/complianceGate.mjs';
+import { registerProductImportRoutes } from './productImportRoutes.mjs';
 
 const uuid = z.string().uuid();
 const fail = (res, status, error) => res.status(status).json({ error });
@@ -415,7 +416,7 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
           await c.query("INSERT INTO barcodes(entity_type,entity_id,barcode,barcode_type,is_primary) VALUES('product',$1,$2,'ean13',true) ON CONFLICT(barcode) DO NOTHING", [p.id, d.barcode]);
         }
         await c.query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',
-          [actorId, action, 'product', p.id, { sku: d.sku, profileCode: options.profileCode || null, images: (d.images || []).length + (d.mainImage ? 1 : 0) }]);
+          [actorId, action, 'product', p.id, { sku: d.sku, profileCode: options.profileCode || null, images: (d.images || []).length + (d.mainImage ? 1 : 0), batchId: options.batchId || null }]);
         return p;
   };
 
@@ -1929,4 +1930,8 @@ export function registerPhase1Routes({ app, auth, allow, query, withTransaction 
       res.json({ format, rowCount: rows.length, rows: rows.slice(0, 1000), truncated: rows.length > 1000 });
     } catch { return fail(res, 500, 'TEXT_IMPORT_FAILED'); }
   });
+
+  // Phase 4.3: safe, preview-first CSV batches share this module's validated
+  // createProductRecord path and audit helpers, but live in their own module.
+  registerProductImportRoutes({ app, auth, allow, query, withTransaction, fullProductSchema, createProductRecord });
 }

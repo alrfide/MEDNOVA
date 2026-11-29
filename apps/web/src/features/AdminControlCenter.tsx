@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Copy, CreditCard, Eye, FileText, Image, Layers,
+  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Copy, CreditCard, Eye, FileSpreadsheet, FileText, Image, Layers,
   LayoutDashboard, ListFilter, Menu, MessageSquare, Package, Pencil, Plus, RefreshCw, Save, Search,
   Send, Settings2, ShieldCheck, SlidersHorizontal, Star, Store, Trash2, Webhook, X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
 import ProductContentWorkspace from './ProductContentWorkspace';
+import ProductBatchImportWorkspace from './ProductBatchImportWorkspace';
 import StoreSupportWorkspace from './StoreSupportWorkspace';
 import './controlCenter.css';
 
@@ -48,6 +49,7 @@ const moduleGroups: { group: string; items: { key: string; label: string; icon: 
   ] },
   { group: 'البيانات والعرض', items: [
     { key: 'display', label: 'إعدادات العرض', icon: <SlidersHorizontal size={15} /> },
+    { key: 'product-import', label: 'استيراد دفعات المنتجات', icon: <FileSpreadsheet size={15} /> },
     { key: 'facets', label: 'فلاتر البحث', icon: <ListFilter size={15} /> },
     { key: 'knowledge', label: 'قاعدة المعرفة الطبية', icon: <Package size={15} /> },
     { key: 'promo-metrics', label: 'قياس العروض', icon: <Activity size={15} /> },
@@ -915,6 +917,7 @@ export default function AdminControlCenter({ notify }: { notify: Notify }) {
           </tbody></table></div>
         </>}
         {module === 'product-content' && <ProductContentWorkspace notify={notify} />}
+        {module === 'product-import' && <ProductBatchImportWorkspace notify={notify} />}
         {module === 'store-support' && <StoreSupportWorkspace notify={notify} />}
         {specs[module] && <CrudPanel key={module} spec={specs[module]} notify={notify} reloadKey={reloadKey} />}
       </div>
