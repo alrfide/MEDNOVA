@@ -321,16 +321,24 @@ export function registerStorefrontRoutes({ app, query }) {
     const channel = await channelFor(req);
     const rows = (await query(`SELECT c.id, c.code, c.name, c.description,
       count(p.id)::int AS product_count,
-      COALESCE(sum(CASE WHEN p.active THEN 1 ELSE 0 END),0)::int AS active_count
+      COALESCE(sum(CASE WHEN p.active THEN 1 ELSE 0 END),0)::int AS active_count,
+      COALESCE(sum(CASE WHEN COALESCE(stock.available,0) > 0 THEN 1 ELSE 0 END),0)::int AS in_stock_count,
+      count(DISTINCT NULLIF(btrim(p.brand),''))::int AS brand_count,
+      COALESCE(min(${basePriceExpr}),0)::numeric AS min_price,
+      COALESCE(max(${basePriceExpr}),0)::numeric AS max_price,
+      min(p.main_image) FILTER (WHERE p.main_image IS NOT NULL AND p.main_image <> '') AS image
       FROM categories c
       LEFT JOIN products p ON p.category_id=c.id AND p.active=true
+      LEFT JOIN vw_sellable_stock_by_product stock ON stock.product_id=p.id
       WHERE c.active=true
       GROUP BY c.id,c.code,c.name,c.description
       HAVING count(p.id) > 0
       ORDER BY c.name`)).rows;
     res.json({ categories: rows.map((r) => ({
       id: r.id, code: r.code, name: r.name, nameEn: r.name, description: r.description,
-      productCount: r.product_count, activeCount: r.active_count,
+      productCount: r.product_count, activeCount: r.active_count, inStockCount: r.in_stock_count,
+      brandCount: r.brand_count, minPrice: Number(r.min_price || 0), maxPrice: Number(r.max_price || 0),
+      image: r.image || null,
     })) });
   }));
 

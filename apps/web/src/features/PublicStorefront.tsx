@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {FileText, GitCompareArrows, Globe2, Headphones, Heart, Languages, LayoutDashboard, LayoutGrid, List, MapPin, Package, Phone, RotateCcw, Search, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Star, ThumbsUp, Truck, X} from 'lucide-react';
+import {ArrowLeft, ArrowRight, BadgeCheck, FileText, GitCompareArrows, Globe2, Headphones, Heart, Languages, LayoutDashboard, LayoutGrid, List, MapPin, Package, Phone, RotateCcw, Search, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Star, ThumbsUp, Truck, X} from 'lucide-react';
 import {apiRequest} from '../api/client.mjs';
+import {categorySlug, findCategoryBySlug, sectionIdentity, sectionName, sectionTagline, SECTION_PALETTE} from './storeSections';
 import {
   BUYER_CART_KEY, GUEST_CART_KEY, clampQuantity, loadGuestCart, saveGuestCart, loadBuyerCart, saveBuyerCart,
   addCartLine, updateCartQuantity, removeCartLine,
@@ -15,7 +16,7 @@ import type {CompareItem} from '../cart/compare.mjs';
 import './publicStorefront.css';
 
 type AnyRecord = Record<string, any>;
-type Route = {kind: 'root' | 'page' | 'preview' | 'unknown'; slug?: string; token?: string};
+type Route = {kind: 'root' | 'page' | 'preview' | 'section' | 'unknown'; slug?: string; token?: string};
 type CatalogState = {
   q: string; categoryId: string; profileCode: string; collectionId: string;
   filters: Record<string, string[]>; sort: string; limit: number; offset: number;
@@ -93,6 +94,7 @@ function parseRoute(): Route {
   if (parts[0] !== 'store') return {kind: 'unknown'};
   if (parts[1] === 'preview' && parts[2]) return {kind: 'preview', token: decodeURIComponent(parts[2])};
   if (parts[1] === 'page' && parts[2]) return {kind: 'page', slug: decodeURIComponent(parts[2])};
+  if (parts[1] === 'section' && parts[2]) return {kind: 'section', slug: decodeURIComponent(parts[2])};
   return {kind: 'root'};
 }
 
@@ -220,6 +222,14 @@ function ProductCard({product, locale, currency, inCart, favorite, comparing, ra
   const name = locale === 'en' && textOf(product.name_en, 'en') ? textOf(product.name_en, 'en') : textOf(product.name, locale);
   const available = Number(product.available ?? 0);
   const image = normalizeImage(product.main_image ?? product.image);
+  // Automatic spec line: only values that actually exist on the product, so
+  // every card carries useful comparison data without inventing attributes.
+  const specs = [
+    product.brand ? `${locale === 'en' ? 'Brand' : 'الماركة'}: ${textOf(product.brand, locale)}` : '',
+    product.origin_country ? `${locale === 'en' ? 'Origin' : 'المنشأ'}: ${textOf(product.origin_country, locale)}` : '',
+    product.device_class ? `${locale === 'en' ? 'Class' : 'الفئة'}: ${textOf(product.device_class, locale)}` : '',
+    product.size_label ? `${locale === 'en' ? 'Size' : 'المقاس'}: ${textOf(product.size_label, locale)}` : '',
+  ].filter(Boolean).slice(0, 3);
   return <article className="ps-card">
     <button type="button" className="ps-card-media" onClick={() => onOpen(String(product.id))} aria-label={`${name} — ${locale === 'en' ? 'details' : 'تفاصيل'}`}>
       {image ? <img src={image} alt={name} loading="lazy" onError={(event) => { event.currentTarget.style.display = 'none'; }}/>
@@ -238,6 +248,7 @@ function ProductCard({product, locale, currency, inCart, favorite, comparing, ra
       </span>
       <h3><button type="button" onClick={() => onOpen(String(product.id))}>{name}</button></h3>
       <small dir="ltr">{textOf(product.sku, locale)}</small>
+      {specs.length > 0 && <span className="ps-card-specs">{specs.join(' · ')}</span>}
       {Number(rating?.count || 0) > 0 && <span className="ps-card-rating ps-stars" aria-label={`${Number(rating.average).toFixed(1)} / 5, ${rating.count} ${locale === 'en' ? 'reviews' : 'تقييم'}`}>
         <Star size={13} fill="currentColor"/><b>{Number(rating.average).toFixed(1)}</b><span>({Number(rating.count)})</span>
       </span>}
@@ -409,7 +420,13 @@ export default function PublicStorefront() {
   }, [channelCode, route.kind]);
 
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute());
+    const onPop = () => {
+      const next = parseRoute();
+      setRoute(next);
+      if (next.kind !== 'section') {
+        setQuery((current) => (current.categoryId ? {...current, categoryId: '', offset: 0} : current));
+      }
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -444,18 +461,36 @@ export default function PublicStorefront() {
   useEffect(() => {
     let alive = true;
     setLoadingBoot(true);
-    apiRequest(`/api/store/bootstrap?channel=${encodeURIComponent(channelCode)}`)
-      .then((data: any) => { if (alive) setBootstrap(data); })
-    apiRequest(`/api/store/categories?channel=${encodeURIComponent(channelCode)}`)
-      .then((data: any) => { if (alive) setStoreCategories(Array.isArray(data?.categories) ? data.categories : []); })
-      .catch(() => { if (alive) setStoreCategories([]); })
-      .catch(() => { if (alive) setNotice(localeRef.current === 'en' ? 'Some store settings could not be loaded.' : 'تعذر تحميل بعض إعدادات المتجر؛ يتم عرض الكتالوج المتاح.'); })
-      .finally(() => { if (alive) setLoadingBoot(false); });
+    Promise.allSettled([
+      apiRequest(`/api/store/bootstrap?channel=${encodeURIComponent(channelCode)}`),
+      apiRequest(`/api/store/categories?channel=${encodeURIComponent(channelCode)}`),
+    ]).then(([boot, categories]) => {
+      if (!alive) return;
+      if (boot.status === 'fulfilled') setBootstrap(boot.value);
+      else setNotice(localeRef.current === 'en' ? 'Some store settings could not be loaded.' : 'تعذر تحميل بعض إعدادات المتجر؛ يتم عرض الكتالوج المتاح.');
+      setStoreCategories(categories.status === 'fulfilled' && Array.isArray((categories.value as any)?.categories)
+        ? (categories.value as any).categories : []);
+    }).finally(() => { if (alive) setLoadingBoot(false); });
     return () => { alive = false; };
   }, [channelCode]);
 
+  // A section URL is the source of truth: when categories arrive (or the URL
+  // changes) scope the catalog to that section without waiting for a click.
+  useEffect(() => {
+    if (route.kind !== 'section') return;
+    const category = findCategoryBySlug(storeCategories, route.slug || '');
+    if (!category) return;
+    setQuery((current) => String(current.categoryId) === String(category.id)
+      ? current : {...current, categoryId: String(category.id), offset: 0});
+  }, [route.kind, route.slug, storeCategories]);
+
   useEffect(() => {
     let alive = true;
+    if (route.kind === 'section') {
+      setPageData(null);
+      setLoadingPage(false);
+      return () => { alive = false; };
+    }
     setLoadingPage(true);
     setPageData(null);
     const fallback = async () => {
@@ -503,7 +538,7 @@ export default function PublicStorefront() {
   useEffect(() => {
     const params = new URLSearchParams();
     if (query.q) params.set('q', query.q);
-    if (query.categoryId) params.set('categoryId', query.categoryId);
+    if (query.categoryId && route.kind !== 'section') params.set('categoryId', query.categoryId);
     if (query.profileCode) params.set('profileCode', query.profileCode);
     if (query.collectionId) params.set('collectionId', query.collectionId);
     const filters = serializeFilters(query.filters);
@@ -517,6 +552,14 @@ export default function PublicStorefront() {
   }, [query, route.kind, querySlug]);
 
   useEffect(() => {
+    if (route.kind !== 'section') return;
+    const category = findCategoryBySlug(storeCategories, route.slug || '');
+    if (!category) return;
+    document.title = `${sectionName(category, locale)} | ${storeName || 'MEDNOVA'}`;
+  }, [route.kind, route.slug, storeCategories, locale, storeName]);
+
+  useEffect(() => {
+    if (route.kind === 'section') return;
     const seo = asObject(pageData?.page?.seo);
     document.title = textOf(seo.title, locale) || (locale === 'en' ? storeName : storeName) || 'MEDNOVA';
     const description = textOf(seo.description, locale);
@@ -525,7 +568,7 @@ export default function PublicStorefront() {
       if (!meta) { meta = document.createElement('meta'); meta.setAttribute('name', 'description'); document.head.appendChild(meta); }
       meta.setAttribute('content', description);
     }
-  }, [pageData, storeName, locale]);
+  }, [pageData, storeName, locale, route.kind]);
 
   useEffect(() => {
     if (signedIn) saveBuyerCart(cart); else saveGuestCart(cart);
@@ -784,7 +827,11 @@ export default function PublicStorefront() {
   });
   const removeActiveChip = (key: string) => {
     if (key === 'q') { setQuery((c) => ({...c, q: '', offset: 0})); setSearchDraft(''); return; }
-    if (key === 'categoryId') { setQuery((c) => ({...c, categoryId: '', offset: 0})); return; }
+    if (key === 'categoryId') {
+      if (isSection) { goHome(); return; }
+      setQuery((c) => ({...c, categoryId: '', offset: 0}));
+      return;
+    }
     const sep = key.indexOf('::');
     if (sep > 0) setServerFilter(key.slice(0, sep), key.slice(sep + 2), false);
   };
@@ -800,6 +847,18 @@ export default function PublicStorefront() {
     setQuerySlug('');
     setDetailId('');
     setNotice('');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const openSection = (category: AnyRecord) => {
+    const slug = categorySlug(category);
+    if (!slug) return;
+    window.history.pushState({}, '', `/store/section/${encodeURIComponent(slug)}`);
+    setRoute(parseRoute());
+    setQuery((current) => ({...emptyCatalog(current.limit), categoryId: String(category.id || '')}));
+    setSearchDraft('');
+    setDetailId('');
+    setNotice('');
+    setFiltersOpen(false);
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
   const navigateToPage = (slug: string) => {
@@ -928,7 +987,10 @@ export default function PublicStorefront() {
   const searchScopes = useMemo(() => chips.filter((chip) => chip.key !== 'page'), [chips]);
   const activeChips = [
     ...(query.q ? [{ key: 'q', label: query.q }] : []),
-    ...(query.categoryId ? [{ key: 'categoryId', label: chips.find((c) => c.key === 'categoryId' && c.value === query.categoryId)?.label || query.categoryId }] : []),
+    ...(query.categoryId ? [{ key: 'categoryId', label: (() => {
+      const cat = storeCategories.find((item: AnyRecord) => String(item.id) === String(query.categoryId));
+      return cat ? sectionName(cat, locale) : (chips.find((c) => c.key === 'categoryId' && c.value === query.categoryId)?.label || query.categoryId);
+    })() }] : []),
     ...Object.entries(query.filters || {}).flatMap(([code, values]) => (values || []).map((value) => ({
       key: `${code}::${value}`,
       label: code === 'minPrice' ? `${locale === 'en' ? 'Min' : 'من'} ${value}`
@@ -1171,6 +1233,39 @@ export default function PublicStorefront() {
     });
   };
 
+  // ── Section page identity ─────────────────────────────────
+  // Each category owns a real URL (/store/section/:code) and a full page,
+  // instead of only narrowing the home catalog in place.
+  const isSection = route.kind === 'section';
+  const sectionCategory = isSection ? findCategoryBySlug(storeCategories, route.slug || '') : null;
+  const sectionIndex = sectionCategory
+    ? storeCategories.findIndex((item: AnyRecord) => String(item.id) === String(sectionCategory.id)) : -1;
+  const sectionMeta = sectionCategory ? sectionIdentity(sectionCategory, Math.max(0, sectionIndex)) : null;
+  const SectionIcon = sectionMeta?.icon || Package;
+  const sectionColorValue = sectionMeta?.color || SECTION_PALETTE[0];
+  const sectionTitle = sectionCategory ? sectionName(sectionCategory, locale) : '';
+  const sectionDescription = sectionMeta
+    ? (locale === 'en'
+      ? `Browse ${sectionTitle} from licensed suppliers with clear specifications, live availability and wholesale support.`
+      : (textOf(sectionCategory?.description, locale) || sectionMeta.description))
+    : '';
+  const sectionHighlights = sectionMeta
+    ? (locale === 'en' ? ['Trusted sourcing', 'Fast delivery', 'Specialist support'] : sectionMeta.highlights)
+    : [];
+  const sectionProductCount = Number(sectionCategory?.productCount || 0);
+  const sectionInStock = Number(sectionCategory?.inStockCount || 0);
+  const sectionBrands = Number(sectionCategory?.brandCount || 0);
+  const sectionMinPrice = Number(sectionCategory?.minPrice || 0);
+  const sectionMaxPrice = Number(sectionCategory?.maxPrice || 0);
+  const otherSections = sectionCategory
+    ? storeCategories.filter((item: AnyRecord) => String(item.id) !== String(sectionCategory.id)) : [];
+  const sectionPromises = [
+    {icon: Truck, title: locale === 'en' ? 'Fast delivery' : 'توصيل سريع', text: locale === 'en' ? 'To all governorates' : 'إلى جميع المحافظات'},
+    {icon: ShieldCheck, title: locale === 'en' ? 'Trusted source' : 'مصدر موثوق', text: locale === 'en' ? 'Licensed suppliers only' : 'من موردين معتمدين فقط'},
+    {icon: RotateCcw, title: locale === 'en' ? 'Easy returns' : 'إرجاع سهل', text: locale === 'en' ? 'Within the policy window' : 'خلال فترة السياسة'},
+    {icon: Headphones, title: locale === 'en' ? 'Specialist support' : 'دعم متخصص', text: locale === 'en' ? 'Help choosing the right item' : 'مساعدة في اختيار الأنسب'},
+  ];
+
   return <div className="ps-store" dir={dir} lang={locale}>
     <a className="ps-skip-link" href="#ps-main">{locale === 'en' ? 'Skip to content' : 'تخطَّ إلى المحتوى'}</a>
     <header className="ps-header">
@@ -1213,6 +1308,10 @@ export default function PublicStorefront() {
             <select value={activeScope} aria-label={locale === 'en' ? 'Search scope' : 'نطاق البحث'} onChange={(event) => {
               const value = event.target.value;
               setSuggestOpen(false);
+              if (isSection) {
+                window.history.pushState({}, '', '/store');
+                setRoute(parseRoute());
+              }
               setQuery((current) => ({...current, categoryId: '', profileCode: '', collectionId: '',
                 ...(value ? {[searchScopes.find((chip) => chip.value === value)!.key]: value} : {}), offset: 0}));
             }}>
@@ -1261,16 +1360,23 @@ export default function PublicStorefront() {
           aria-current={route.kind === 'root' ? 'page' : undefined} onClick={goHome}>
           {locale === 'en' ? 'Home' : 'الرئيسية'}
         </button>
+        <button type="button" className={isSection ? 'on' : undefined}
+          aria-current={isSection ? 'page' : undefined} onClick={() => {
+            if (isSection) { goHome(); return; }
+            document.getElementById('ps-sections')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+          }}>
+          {locale === 'en' ? 'Sections' : 'الأقسام'}
+        </button>
         {menuFor('header').map((menu) => menuNode(menu, 'header'))}
       </nav>
     </header>
 
-    <div className="ps-trust" aria-label={locale === 'en' ? 'Our promises' : 'التزاماتنا'}>
+    {!isSection && <div className="ps-trust" aria-label={locale === 'en' ? 'Our promises' : 'التزاماتنا'}>
       <div className="ps-trust-item"><span className="ps-trust-icon"><Truck size={20}/></span><div><b>{locale === 'en' ? 'Fast delivery' : 'توصيل سريع'}</b><small>{locale === 'en' ? 'Across all governorates' : 'إلى جميع المحافظات'}</small></div></div>
       <div className="ps-trust-item"><span className="ps-trust-icon"><ShieldCheck size={20}/></span><div><b>{locale === 'en' ? 'Licensed products' : 'منتجات مرخصة'}</b><small>{locale === 'en' ? 'Approved medical suppliers' : 'من موردين معتمدين'}</small></div></div>
       <div className="ps-trust-item"><span className="ps-trust-icon"><RotateCcw size={20}/></span><div><b>{locale === 'en' ? 'Easy returns' : 'مرتجعات سهلة'}</b><small>{locale === 'en' ? 'Within the policy window' : 'خلال فترة السياسة'}</small></div></div>
       <div className="ps-trust-item"><span className="ps-trust-icon"><Headphones size={20}/></span><div><b>{locale === 'en' ? 'Wholesale support' : 'دعم الجملة'}</b><small>{locale === 'en' ? 'Dedicated account team' : 'فريق حسابات مخصص'}</small></div></div>
-    </div>
+    </div>}
     {(loadingBoot || loadingPage) && <p className="ps-status" role="status">{locale === 'en' ? 'Loading store…' : 'جارٍ تحميل المتجر…'}</p>}
     {notice && <p className="ps-status ps-status-warn" role="status">{notice}</p>}
     {shortcutHelp && <div className="ps-shortcut-help" role="status">
@@ -1283,17 +1389,17 @@ export default function PublicStorefront() {
     </div>}
 
     <main className="ps-main" id="ps-main">
-      {blocks.length > 0 && <div className="ps-blocks">{blocks.map(renderBlock)}</div>}
+      {!isSection && blocks.length > 0 && <div className="ps-blocks">{blocks.map(renderBlock)}</div>}
       {route.kind === 'preview' && pageData?.productId && !detailId && contentModules.length > 0
         && <div className="ps-blocks ps-content-modules" aria-label={locale === 'en' ? 'Draft product content' : 'محتوى المنتج المسود'}>
           {contentModules.map(renderContentModule)}
         </div>}
-      {!loadingPage && blocks.length === 0 && <section className="ps-intro">
+      {!isSection && !loadingPage && blocks.length === 0 && <section className="ps-intro">
         <h1>{pageData?.page ? (locale === 'en' && textOf(pageData.page.title_en, 'en') ? textOf(pageData.page.title_en, 'en') : textOf(pageData.page.title, locale)) : (locale === 'en' ? 'Medical supplies catalog' : 'كتالوج المستلزمات الطبية')}</h1>
         <p>{locale === 'en' ? 'Browse available products. Sign in to place your order.' : 'تصفح المنتجات المتاحة، ثم سجّل الدخول لإتمام طلبك.'}</p>
       </section>}
 
-      {recent.length > 0 && <section className="ps-block ps-recent" aria-label={locale === 'en' ? 'Recently viewed' : 'شوهدت مؤخراً'}>
+      {!isSection && recent.length > 0 && <section className="ps-block ps-recent" aria-label={locale === 'en' ? 'Recently viewed' : 'شوهدت مؤخراً'}>
         <div className="ps-recent-head">
           <h2>{locale === 'en' ? 'Recently viewed' : 'شوهدت مؤخراً'}</h2>
           <button type="button" className="ps-clear" onClick={() => setRecent([])}>
@@ -1308,39 +1414,118 @@ export default function PublicStorefront() {
           onOpen={setDetailId} onAdd={addToCart} onFavorite={toggleProductFavorite} onCompare={toggleProductCompare} onQuote={setQuoteProduct}/>)}</div>
       </section>}
 
-      {storeCategories.length > 0 && <section className="ps-block ps-categories" aria-label={locale === 'en' ? 'Categories' : 'الأقسام'} style={{ margin: '0 0 24px' }}>
+      {!isSection && storeCategories.length > 0 && <section className="ps-block ps-categories" id="ps-sections" aria-label={locale === 'en' ? 'Categories' : 'الأقسام'} style={{ margin: '0 0 24px' }}>
         <div className="ps-recent-head">
           <h2>{locale === 'en' ? 'Shop by category' : 'تسوق حسب القسم'}</h2>
           <span className="ps-muted">{storeCategories.length} {locale === 'en' ? 'categories' : 'قسم'}</span>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12 }}>
+        <div className="ps-section-strip">
           {storeCategories.map((cat: AnyRecord, i: number) => {
-            const palette = ['#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
-            const color = palette[i % palette.length];
+            const meta = sectionIdentity(cat, i);
+            const Icon = meta.icon;
             const active = query.categoryId === String(cat.id);
-            return <button key={String(cat.id)} type="button"
-              onClick={() => { setQuery((c) => ({...c, categoryId: String(cat.id), offset: 0})); scrollToCatalog(); }}
-              style={{
-                background: active ? color : '#fff', color: active ? '#fff' : '#1f2937',
-                border: `2px solid ${color}`, borderRadius: 14, padding: '16px 12px', cursor: 'pointer',
-                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, textAlign: 'center',
-                boxShadow: active ? `0 6px 18px ${color}55` : '0 2px 6px rgba(0,0,0,.06)',
-                transition: 'all .18s ease', fontWeight: 600,
-              }}>
-              <span style={{ width: 44, height: 44, borderRadius: 12, background: active ? 'rgba(255,255,255,.25)' : color + '22', color: active ? '#fff' : color, display: 'grid', placeItems: 'center', fontSize: 20, fontWeight: 700 }}>
-                {String(cat.name || '?').charAt(0)}
-              </span>
-              <span style={{ fontSize: 14 }}>{locale === 'en' ? (cat.nameEn || cat.name) : cat.name}</span>
-              <span style={{ fontSize: 11, opacity: .75 }}>{cat.productCount} {locale === 'en' ? 'products' : 'صنف'}</span>
+            return <button key={String(cat.id)} type="button" className={'ps-section-tile' + (active ? ' on' : '')}
+              onClick={() => openSection(cat)} style={{'--sec': meta.color} as React.CSSProperties}>
+              <span className="ps-section-tile-icon"><Icon size={22}/></span>
+              <span className="ps-section-tile-name">{sectionName(cat, locale)}</span>
+              <span className="ps-section-tile-count">{cat.productCount} {locale === 'en' ? 'products' : 'صنف'}</span>
+              <ArrowLeft size={14} className="ps-section-tile-arrow"/>
             </button>;
           })}
         </div>
       </section>}
 
+      {isSection && (sectionCategory ? (
+        <div className="ps-section-page">
+          <nav className="ps-breadcrumb" aria-label={locale === 'en' ? 'Breadcrumb' : 'مسار التنقل'}>
+            <button type="button" onClick={goHome}>{locale === 'en' ? 'Home' : 'الرئيسية'}</button>
+            <span aria-hidden="true">/</span>
+            <button type="button" onClick={goHome}>{locale === 'en' ? 'Sections' : 'الأقسام'}</button>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page">{sectionTitle}</span>
+          </nav>
+
+          <section className="ps-section-hero" style={{'--sec': sectionColorValue} as React.CSSProperties}
+            aria-label={sectionTitle}>
+            <div className="ps-section-hero-copy">
+              <div className="ps-section-icon"><SectionIcon size={38}/></div>
+              <div className="ps-section-hero-text">
+                <span className="ps-section-eyebrow"><Sparkles size={13}/>
+                  {locale === 'en' ? 'MEDNOVA section' : 'قسم MEDNOVA'}{sectionCategory.code ? ` · ${sectionCategory.code}` : ''}
+                </span>
+                <h1>{sectionTitle}</h1>
+                <p className="ps-section-tagline">{sectionTagline(sectionCategory, locale, Math.max(0, sectionIndex))}</p>
+                <p className="ps-section-desc">{sectionDescription}</p>
+                <div className="ps-section-highlights">
+                  {sectionHighlights.map((highlight) => <span key={highlight}><BadgeCheck size={14}/>{highlight}</span>)}
+                </div>
+                <div className="ps-section-actions">
+                  <button type="button" className="ps-cta" onClick={scrollToCatalog}>
+                    <ShoppingCart size={16}/>{locale === 'en' ? 'Shop this section' : 'تسوق هذا القسم'}
+                  </button>
+                  <button type="button" className="ps-section-ghost" onClick={goHome}>
+                    <ArrowRight size={15}/>{locale === 'en' ? 'All sections' : 'كل الأقسام'}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="ps-section-stats">
+              <div><b>{sectionProductCount.toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</b><span>{locale === 'en' ? 'products' : 'منتج'}</span></div>
+              <div><b>{sectionInStock.toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</b><span>{locale === 'en' ? 'in stock' : 'متوفر الآن'}</span></div>
+              {sectionBrands > 0 && <div><b>{sectionBrands.toLocaleString(locale === 'en' ? 'en-US' : 'ar-YE')}</b><span>{locale === 'en' ? 'brands' : 'ماركة'}</span></div>}
+              {sectionMinPrice > 0 && <div className="ps-section-price"><b>{money(sectionMinPrice, currency, locale)}</b><span>{locale === 'en' ? 'starting from' : 'يبدأ من'}</span></div>}
+              {sectionMaxPrice > 0 && sectionMaxPrice !== sectionMinPrice && <div className="ps-section-price"><b>{money(sectionMaxPrice, currency, locale)}</b><span>{locale === 'en' ? 'up to' : 'حتى'}</span></div>}
+            </div>
+          </section>
+
+          <section className="ps-section-promises" aria-label={locale === 'en' ? 'Section promises' : 'التزامات القسم'}>
+            {sectionPromises.map(({icon: Icon, title, text}) => <div key={title}>
+              <span className="ps-section-promise-icon"><Icon size={19}/></span>
+              <div><b>{title}</b><small>{text}</small></div>
+            </div>)}
+          </section>
+
+          <section className="ps-section-deals" aria-label={locale === 'en' ? 'Section offers and services' : 'عروض ومزايا القسم'}>
+            <article className="ps-section-deal">
+              <span className="ps-section-deal-icon"><Sparkles size={19}/></span>
+              <div>
+                <b>{locale === 'en' ? 'Best value' : 'أفضل قيمة'}</b>
+                <small>{sectionMinPrice > 0
+                  ? (locale === 'en' ? `Prices start at ${money(sectionMinPrice, currency, locale)}` : `أسعار القسم تبدأ من ${money(sectionMinPrice, currency, locale)}`)
+                  : (locale === 'en' ? 'Competitive wholesale pricing' : 'أسعار جملة تنافسية')}</small>
+              </div>
+            </article>
+            <article className="ps-section-deal">
+              <span className="ps-section-deal-icon"><Truck size={19}/></span>
+              <div>
+                <b>{locale === 'en' ? 'Ready to ship' : 'جاهز للشحن'}</b>
+                <small>{sectionInStock > 0
+                  ? (locale === 'en' ? `${sectionInStock} items in stock now` : `${sectionInStock} صنفاً متوفراً الآن`)
+                  : (locale === 'en' ? 'Live availability on every item' : 'توفر محدث لكل صنف')}</small>
+              </div>
+            </article>
+            <article className="ps-section-deal">
+              <span className="ps-section-deal-icon"><FileText size={19}/></span>
+              <div>
+                <b>{locale === 'en' ? 'Wholesale quote' : 'عرض سعر بالجملة'}</b>
+                <small>{locale === 'en' ? 'Custom pricing for larger quantities' : 'أسعار مخصصة للكميات الكبيرة'}</small>
+                {phone && <a href={`tel:${phone}`}>{locale === 'en' ? 'Call sales' : 'اتصل بالمبيعات'} · {phone}</a>}
+              </div>
+            </article>
+          </section>
+        </div>
+      ) : (
+        <div className="ps-section-missing">
+          <Package size={30}/>
+          <b>{loadingBoot ? (locale === 'en' ? 'Loading section…' : 'جارٍ تحميل القسم…') : (locale === 'en' ? 'Section not found' : 'القسم غير موجود')}</b>
+          <button type="button" className="ps-primary" onClick={goHome}>{locale === 'en' ? 'Back to store' : 'العودة إلى المتجر'}</button>
+        </div>
+      ))}
+
       <div className="ps-catalog-layout">
         <aside className={'ps-filters' + (filtersOpen ? ' open' : '')} aria-label={locale === 'en' ? 'Product filters' : 'تصفية المنتجات'}>
           <div className="ps-filters-head"><h2><SlidersHorizontal size={16}/>{locale === 'en' ? 'Filters' : 'التصفية'}</h2>
-            <button type="button" className="ps-clear" style={{ width: 'auto', margin: 0 }} onClick={() => { setQuery((c) => ({...c, q: '', categoryId: '', profileCode: '', collectionId: '', filters: {}, offset: 0})); setSearchDraft(''); clearExtraFilters(); }}>
+            <button type="button" className="ps-clear" style={{ width: 'auto', margin: 0 }} onClick={() => { setQuery((c) => ({...c, q: '', categoryId: isSection ? c.categoryId : '', profileCode: '', collectionId: '', filters: {}, offset: 0})); setSearchDraft(''); clearExtraFilters(); }}>
               {locale === 'en' ? 'Reset' : 'إعادة تعيين'}
             </button>
           </div>
@@ -1369,10 +1554,17 @@ export default function PublicStorefront() {
           })}
           <details className="ps-filter-section" open>
             <summary>{locale === 'en' ? 'Categories' : 'التصنيفات'}</summary>
-          <label className="ps-field"><span>{locale === 'en' ? 'Category' : 'التصنيف'}</span>
-            <select value={query.categoryId} onChange={(event) => setQuery((current) => ({...current, categoryId: event.target.value, offset: 0}))}>
-              <option value="">{locale === 'en' ? 'All categories' : 'كل التصنيفات'}</option>
-              {chips.filter((chip) => chip.key === 'categoryId').map((chip) => <option key={chip.value} value={chip.value}>{chip.label}</option>)}
+          <label className="ps-field"><span>{locale === 'en' ? 'Section' : 'القسم'}</span>
+            <select value={query.categoryId} onChange={(event) => {
+              const next = storeCategories.find((cat: AnyRecord) => String(cat.id) === event.target.value);
+              if (next) { openSection(next); return; }
+              if (isSection) { goHome(); return; }
+              setQuery((current) => ({...current, categoryId: '', offset: 0}));
+            }}>
+              <option value="">{locale === 'en' ? 'All sections' : 'كل الأقسام'}</option>
+              {storeCategories.map((cat: AnyRecord) => <option key={String(cat.id)} value={String(cat.id)}>
+                {sectionName(cat, locale)} ({cat.productCount})
+              </option>)}
             </select>
           </label>
           <label className="ps-field"><span>{locale === 'en' ? 'Product profile' : 'ملف المنتج'}</span>
@@ -1416,7 +1608,7 @@ export default function PublicStorefront() {
           })}
         </aside>
 
-        {query.categoryId && (() => {
+        {!isSection && query.categoryId && (() => {
           const cat = storeCategories.find((c: AnyRecord) => String(c.id) === String(query.categoryId));
           if (!cat) return null;
           const palette = ['#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#84cc16'];
@@ -1424,7 +1616,7 @@ export default function PublicStorefront() {
           return <div style={{ background: `linear-gradient(135deg, ${color}, ${color}cc)`, color: '#fff', borderRadius: 16, padding: '24px 28px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 18, boxShadow: `0 8px 24px ${color}44` }}>
             <span style={{ width: 64, height: 64, borderRadius: 16, background: 'rgba(255,255,255,.25)', display: 'grid', placeItems: 'center', fontSize: 28, fontWeight: 700 }}>{String(cat.name || '?').charAt(0)}</span>
             <div style={{ flex: 1 }}>
-              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>{locale === 'en' ? (cat.nameEn || cat.name) : cat.name}</h2>
+              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700 }}>{sectionName(cat, locale)}</h2>
               <p style={{ margin: '4px 0 0', opacity: .9, fontSize: 13 }}>{cat.description || (locale === 'en' ? 'Browse products in this category' : 'تصفح منتجات هذا القسم')}</p>
               <p style={{ margin: '6px 0 0', opacity: .85, fontSize: 12 }}>{cat.productCount} {locale === 'en' ? 'products' : 'صنف'}</p>
             </div>
@@ -1436,7 +1628,7 @@ export default function PublicStorefront() {
 
         <section className="ps-catalog" id="ps-catalog" aria-label={locale === 'en' ? 'Products' : 'المنتجات'}>
           <div className="ps-catalog-head">
-            <div><h2>{locale === 'en' ? 'Products' : 'المنتجات'}</h2>
+            <div><h2>{isSection && sectionTitle ? sectionTitle : (locale === 'en' ? 'Products' : 'المنتجات')}</h2>
               <p role="status">{catalogLoading ? (locale === 'en' ? 'Loading…' : 'جارٍ التحميل…') : `${catalog.total} ${locale === 'en' ? 'products' : 'منتج'}`}</p></div>
             <div className="ps-toolbar">
               <button type="button" className="ps-filters-toggle ps-cart-btn" onClick={() => setFiltersOpen((v) => !v)} aria-expanded={filtersOpen}><SlidersHorizontal size={16}/>{locale === 'en' ? 'Filters' : 'تصفية'}</button>
@@ -1459,7 +1651,14 @@ export default function PublicStorefront() {
             {chips.map((chip) => {
               const active = chip.key === 'page' ? route.slug === chip.value : String(query[chip.key as keyof CatalogState]) === chip.value;
               return <button type="button" key={`${chip.key}-${chip.value}`} className={`ps-chip ${active ? 'on' : ''}`}
-                onClick={() => chip.key === 'page' ? navigateToPage(chip.value) : setQuery((current) => ({...current, [chip.key]: active ? '' : chip.value, offset: 0}))}>{chip.label}</button>;
+                onClick={() => {
+                  if (chip.key === 'page') return navigateToPage(chip.value);
+                  if (chip.key === 'categoryId') {
+                    const category = storeCategories.find((item: AnyRecord) => String(item.id) === chip.value);
+                    if (category) return openSection(category);
+                  }
+                  setQuery((current) => ({...current, [chip.key]: active ? '' : chip.value, offset: 0}));
+                }}>{chip.label}</button>;
             })}
           </div>
           {catalogLoading ? <p className="ps-status" role="status">{locale === 'en' ? 'Loading products…' : 'جارٍ تحميل المنتجات…'}</p>
@@ -1490,6 +1689,30 @@ export default function PublicStorefront() {
           </div>}
         </section>
       </div>
+
+      {isSection && otherSections.length > 0 && <section className="ps-section-others" aria-label={locale === 'en' ? 'Other sections' : 'أقسام أخرى'}>
+        <div className="ps-recent-head">
+          <h2>{locale === 'en' ? 'Explore other sections' : 'استكشف أقساماً أخرى'}</h2>
+          <button type="button" className="ps-clear" style={{width: 'auto', margin: 0}} onClick={goHome}>
+            {locale === 'en' ? 'All sections' : 'كل الأقسام'}
+          </button>
+        </div>
+        <div className="ps-section-others-grid">
+          {otherSections.map((cat: AnyRecord, index: number) => {
+            const meta = sectionIdentity(cat, index);
+            const Icon = meta.icon;
+            return <button key={String(cat.id)} type="button" className="ps-other-section"
+              style={{'--sec': meta.color} as React.CSSProperties} onClick={() => openSection(cat)}>
+              <span className="ps-other-icon"><Icon size={20}/></span>
+              <span className="ps-other-copy">
+                <b>{sectionName(cat, locale)}</b>
+                <small>{cat.productCount} {locale === 'en' ? 'products' : 'صنف'}</small>
+              </span>
+              <ArrowLeft size={16} className="ps-other-arrow"/>
+            </button>;
+          })}
+        </div>
+      </section>}
     </main>
 
     <footer className="ps-footer">

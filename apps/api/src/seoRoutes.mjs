@@ -70,7 +70,14 @@ export function registerSeoRoutes({ app, query }) {
     try {
       const rows = (await query(`SELECT DISTINCT ON (slug) slug,published_at FROM vw_published_pages
         WHERE slug IS NOT NULL ORDER BY slug,published_at DESC`)).rows;
-      const urls = [`${baseUrl()}/store`, ...rows.map((row) => `${baseUrl()}/store/page/${encodeURIComponent(row.slug)}`)];
+      const categories = (await query(`SELECT DISTINCT c.code FROM categories c
+        JOIN products p ON p.category_id=c.id AND p.active=true
+        WHERE c.active=true AND c.code IS NOT NULL ORDER BY c.code`)).rows;
+      const urls = [
+        `${baseUrl()}/store`,
+        ...rows.map((row) => `${baseUrl()}/store/page/${encodeURIComponent(row.slug)}`),
+        ...categories.map((row) => `${baseUrl()}/store/section/${encodeURIComponent(String(row.code).toLowerCase())}`),
+      ];
       const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
         urls.map((url) => `  <url><loc>${xml(url)}</loc><changefreq>weekly</changefreq></url>`).join('\n') + '\n</urlset>';
       res.type('application/xml; charset=utf-8').setHeader('Cache-Control', 'public, max-age=3600').send(body);
