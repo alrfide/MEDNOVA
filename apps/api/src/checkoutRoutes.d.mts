@@ -1,0 +1,1 @@
+export function registerCheckoutRoutes(deps: { app: any; query: any; withTransaction: any; auth: any; allow: any; optionalAuth: any }): void;

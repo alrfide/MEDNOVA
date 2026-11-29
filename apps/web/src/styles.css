@@ -17,3 +17,15 @@
 .auth-shell{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 15% 10%,rgba(29,142,132,.13),transparent 32%),var(--bg,#f4f7f8)}
 .auth-card{width:min(100%,440px);background:#fff;border:1px solid #e3eaed;border-radius:22px;padding:32px;box-shadow:0 18px 55px rgba(22,55,66,.10)}
 .auth-brand{margin-bottom:30px}.auth-card h1{font-size:28px;margin:8px 0}.auth-card>p{color:#657780;line-height:1.8;margin:0 0 22px}.auth-card form{display:grid;gap:15px}.auth-card label{display:grid;gap:7px;font-weight:600;color:#344b55;margin:12px 0}.auth-card input,.auth-card select{width:100%;min-height:44px;border:1px solid #d5e0e4;border-radius:10px;padding:9px 12px;background:#fff;color:#18323b}.auth-submit{width:100%;min-height:46px;justify-content:center;margin-top:8px}.auth-divider{display:flex;align-items:center;gap:12px;color:#82939a;font-size:12px;margin:24px 0 10px}.auth-divider:before,.auth-divider:after{content:'';height:1px;background:#e5ecef;flex:1}.auth-card .muted{display:block;line-height:1.7;margin-top:14px}
+/* Store orders admin workspace */
+.store-order-admin-detail{margin-top:20px;padding:16px;border:1px solid #d9e2f2;border-radius:16px;background:#f8fafc}
+.store-order-admin-actions{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-top:14px}
+.store-order-admin-actions label{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:700;color:#475569;min-width:260px;flex:1}
+.store-order-admin-actions input{padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-family:inherit}
+.store-order-admin-buttons{display:flex;gap:8px;flex-wrap:wrap}
+.store-order-admin-convert{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;padding:14px;border:1px solid #e2e8f0;border-radius:14px;background:#fff}
+.store-order-admin-convert>div{display:flex;flex-direction:column;gap:2px;flex:1;min-width:200px}
+.store-order-admin-convert b{font-size:13px;color:#0f172a}
+.store-order-admin-convert small{font-size:11px;color:#64748b}
+.store-order-admin-convert select{padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;max-width:220px;font-family:inherit}
+.link-btn{background:transparent;border:0;color:#2563eb;font-weight:800;cursor:pointer;padding:0}

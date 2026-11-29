@@ -4,7 +4,7 @@ import {apiRequest} from '../api/client.mjs';
 import {categorySlug, findCategoryBySlug, sectionIdentity, sectionName, sectionTagline, SECTION_PALETTE} from './storeSections';
 import {
   BUYER_CART_KEY, GUEST_CART_KEY, clampQuantity, loadGuestCart, saveGuestCart, loadBuyerCart, saveBuyerCart,
-  addCartLine, updateCartQuantity, removeCartLine,
+  addCartLine, updateCartQuantity, removeCartLine, normalizeLine,
 } from '../cart/guestCart.mjs';
 import {isFavorite, loadFavorites, saveFavorites, toggleFavorite} from '../cart/favorites.mjs';
 import {loadRecentlyViewed, rememberViewed, saveRecentlyViewed} from '../cart/recentlyViewed.mjs';
@@ -13,10 +13,18 @@ import type {CartLine} from '../cart/guestCart.mjs';
 import type {Favorite} from '../cart/favorites.mjs';
 import type {RecentlyViewed} from '../cart/recentlyViewed.mjs';
 import type {CompareItem} from '../cart/compare.mjs';
+import StoreCheckout from './StoreCheckout';
+import StoreOrder from './StoreOrder';
+import StoreAccount from './StoreAccount';
 import './publicStorefront.css';
 
 type AnyRecord = Record<string, any>;
-type Route = {kind: 'root' | 'page' | 'preview' | 'section' | 'unknown'; slug?: string; token?: string};
+type Route = {
+  kind: 'root' | 'page' | 'preview' | 'section' | 'checkout' | 'order' | 'account' | 'unknown';
+  slug?: string;
+  token?: string;
+  orderNo?: string;
+};
 type CatalogState = {
   q: string; categoryId: string; profileCode: string; collectionId: string;
   filters: Record<string, string[]>; sort: string; limit: number; offset: number;
@@ -95,6 +103,12 @@ function parseRoute(): Route {
   if (parts[1] === 'preview' && parts[2]) return {kind: 'preview', token: decodeURIComponent(parts[2])};
   if (parts[1] === 'page' && parts[2]) return {kind: 'page', slug: decodeURIComponent(parts[2])};
   if (parts[1] === 'section' && parts[2]) return {kind: 'section', slug: decodeURIComponent(parts[2])};
+  if (parts[1] === 'checkout') return {kind: 'checkout'};
+  if (parts[1] === 'order' && parts[2]) {
+    const params = new URLSearchParams(window.location.search);
+    return {kind: 'order', orderNo: decodeURIComponent(parts[2]), token: params.get('token') || ''};
+  }
+  if (parts[1] === 'account') return {kind: 'account'};
   return {kind: 'root'};
 }
 
@@ -486,7 +500,7 @@ export default function PublicStorefront() {
 
   useEffect(() => {
     let alive = true;
-    if (route.kind === 'section') {
+    if (!['root', 'page', 'preview'].includes(route.kind)) {
       setPageData(null);
       setLoadingPage(false);
       return () => { alive = false; };
@@ -536,6 +550,7 @@ export default function PublicStorefront() {
   }, [query.q, query.categoryId, query.profileCode, query.collectionId, query.sort, query.limit, query.offset, serializeFilters(query.filters), channelCode, bootstrapLocale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (!['root', 'page'].includes(route.kind)) return;
     const params = new URLSearchParams();
     if (query.q) params.set('q', query.q);
     if (query.categoryId && route.kind !== 'section') params.set('categoryId', query.categoryId);
@@ -559,7 +574,13 @@ export default function PublicStorefront() {
   }, [route.kind, route.slug, storeCategories, locale, storeName]);
 
   useEffect(() => {
-    if (route.kind === 'section') return;
+    if (route.kind === 'checkout') document.title = `${locale === 'en' ? 'Checkout' : 'إتمام الطلب'} | ${storeName || 'MEDNOVA'}`;
+    else if (route.kind === 'order') document.title = `${locale === 'en' ? 'Order' : 'الطلب'} ${route.orderNo || ''} | ${storeName || 'MEDNOVA'}`;
+    else if (route.kind === 'account') document.title = `${locale === 'en' ? 'My orders' : 'طلباتي'} | ${storeName || 'MEDNOVA'}`;
+  }, [route.kind, route.orderNo, locale, storeName]);
+
+  useEffect(() => {
+    if (!['root', 'page'].includes(route.kind)) return;
     const seo = asObject(pageData?.page?.seo);
     document.title = textOf(seo.title, locale) || (locale === 'en' ? storeName : storeName) || 'MEDNOVA';
     const description = textOf(seo.description, locale);
@@ -860,6 +881,44 @@ export default function PublicStorefront() {
     setNotice('');
     setFiltersOpen(false);
     window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const openCheckout = () => {
+    setCartOpen(false);
+    window.history.pushState({}, '', '/store/checkout');
+    setRoute(parseRoute());
+    setDetailId('');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const openOrder = (orderNo: string, token: string) => {
+    if (!orderNo) return;
+    const query = token ? `?token=${encodeURIComponent(token)}` : '';
+    window.history.pushState({}, '', `/store/order/${encodeURIComponent(orderNo)}${query}`);
+    setRoute(parseRoute());
+    setDetailId('');
+    setCartOpen(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const openAccount = () => {
+    window.history.pushState({}, '', '/store/account');
+    setRoute(parseRoute());
+    setDetailId('');
+    setCartOpen(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const finishOrder = (orderNo: string, token: string) => {
+    const empty: CartLine[] = [];
+    setCart(empty);
+    (signedIn ? saveBuyerCart : saveGuestCart)(empty);
+    openOrder(orderNo, token);
+  };
+  const reorderLines = (lines: AnyRecord[]) => {
+    const next = (Array.isArray(lines) ? lines : [])
+      .map((line) => normalizeLine(line))
+      .filter((line): line is CartLine => Boolean(line));
+    if (!next.length) return;
+    setCart(next);
+    (signedIn ? saveBuyerCart : saveGuestCart)(next);
+    openCheckout();
   };
   const navigateToPage = (slug: string) => {
     const normalized = slug.replace(/^\/store\/page\//i, '').replace(/^\/+/, '');
@@ -1237,6 +1296,7 @@ export default function PublicStorefront() {
   // Each category owns a real URL (/store/section/:code) and a full page,
   // instead of only narrowing the home catalog in place.
   const isSection = route.kind === 'section';
+  const isStandalone = route.kind === 'checkout' || route.kind === 'order' || route.kind === 'account';
   const sectionCategory = isSection ? findCategoryBySlug(storeCategories, route.slug || '') : null;
   const sectionIndex = sectionCategory
     ? storeCategories.findIndex((item: AnyRecord) => String(item.id) === String(sectionCategory.id)) : -1;
@@ -1367,6 +1427,10 @@ export default function PublicStorefront() {
           }}>
           {locale === 'en' ? 'Sections' : 'الأقسام'}
         </button>
+        <button type="button" className={route.kind === 'account' ? 'on' : undefined}
+          aria-current={route.kind === 'account' ? 'page' : undefined} onClick={openAccount}>
+          {locale === 'en' ? 'My orders' : 'طلباتي'}
+        </button>
         {menuFor('header').map((menu) => menuNode(menu, 'header'))}
       </nav>
     </header>
@@ -1389,6 +1453,15 @@ export default function PublicStorefront() {
     </div>}
 
     <main className="ps-main" id="ps-main">
+      {isStandalone && (route.kind === 'checkout'
+        ? <StoreCheckout locale={locale} currency={currency} channelCode={channelCode} cart={cart} signedIn={signedIn}
+            onBack={goHome} onPlaced={finishOrder} onOpenAccount={openAccount}/>
+        : route.kind === 'order'
+          ? <StoreOrder locale={locale} currency={currency} orderNo={route.orderNo || ''} token={route.token || ''}
+              onBack={goHome} onOpenAccount={openAccount}/>
+          : <StoreAccount locale={locale} currency={currency} signedIn={signedIn} onBack={goHome}
+              onOpenOrder={openOrder} onReorder={reorderLines}/>)}
+      {!isStandalone && <>
       {!isSection && blocks.length > 0 && <div className="ps-blocks">{blocks.map(renderBlock)}</div>}
       {route.kind === 'preview' && pageData?.productId && !detailId && contentModules.length > 0
         && <div className="ps-blocks ps-content-modules" aria-label={locale === 'en' ? 'Draft product content' : 'محتوى المنتج المسود'}>
@@ -1713,6 +1786,7 @@ export default function PublicStorefront() {
           })}
         </div>
       </section>}
+      </>}
     </main>
 
     <footer className="ps-footer">
@@ -1952,12 +2026,12 @@ export default function PublicStorefront() {
         </div>)}</div>
         <div className="ps-drawer-foot">
           <div className="ps-subtotal"><span>{locale === 'en' ? 'Subtotal' : 'المجموع'}</span><b>{money(subtotal, currency, locale)}</b></div>
-          <button type="button" className="ps-checkout" disabled={!cart.length} onClick={() => { (signedIn ? saveBuyerCart : saveGuestCart)(cart); window.location.assign('/'); }}>
-            {signedIn
-              ? (locale === 'en' ? 'Continue to your order' : 'متابعة الطلب في حسابك')
-              : (locale === 'en' ? 'Sign in to place your order' : 'سجّل الدخول لإتمام طلبك')}
+          <button type="button" className="ps-checkout" disabled={!cart.length} onClick={() => { (signedIn ? saveBuyerCart : saveGuestCart)(cart); openCheckout(); }}>
+            {locale === 'en' ? 'Proceed to checkout' : 'إتمام الطلب'}
           </button>
-          <p className="ps-muted">{locale === 'en' ? 'Prices are confirmed on the server after sign in.' : 'يُعاد تأكيد الأسعار من الخادم بعد تسجيل الدخول.'}</p>
+          <p className="ps-muted">{locale === 'en'
+            ? 'Prices, stock and delivery are confirmed by the server at checkout. Guest checkout is available.'
+            : 'تُؤكد الأسعار والمخزون والتوصيل من الخادم عند إتمام الطلب، ويمكن الشراء كضيف.'}</p>
         </div>
       </aside>
     </div>}

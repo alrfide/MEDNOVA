@@ -21,6 +21,7 @@ import { registerPhase1Routes } from './phase1Routes.mjs';
 import { registerQuoteRoutes } from './quoteRoutes.mjs';
 import { registerAdminControlPlaneRoutes } from './adminControlPlaneRoutes.mjs';
 import { registerStorefrontRoutes } from './storefrontRoutes.mjs';
+import { registerCheckoutRoutes } from './checkoutRoutes.mjs';
 import { registerCommerceRoutes } from './commerceRoutes.mjs';
 import { registerSeoRoutes } from './seoRoutes.mjs';
 import { registerProductEnrichmentRoutes } from './productEnrichmentRoutes.mjs';
@@ -62,7 +63,7 @@ function setSessionCookies(res:any,token:string){const csrf=randomUUID().replace
 function clearSessionCookies(res:any){const secure=production?'; Secure':'';res.setHeader('Set-Cookie',[`${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,`${CSRF_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0${secure}`]);}
 // Telemetry is anonymous by design: no session cookie and no business write.
 // It is still strictly validated, rate limited and never carries identity.
-function csrfGuard(req:any,res:any,next:any){if(req.path==='/auth/login'||req.path==='/auth/demo-login'||req.path==='/auth/password-reset/request'||req.path==='/auth/password-reset/confirm'||req.path==='/api/webhooks/stripe'||req.path==='/api/store/telemetry'||req.path.startsWith('/api/demo/'))return next();const safe=['GET','HEAD','OPTIONS'].includes(req.method);if(safe)return next();const cookies=parseCookies(req.headers.cookie);const cookie=cookies[CSRF_COOKIE]||'';const header=String(req.headers['x-csrf-token']||'');if(!cookie||!header||cookie.length!==header.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(header)))return res.status(403).json({error:'CSRF_VALIDATION_FAILED'});next();}
+function csrfGuard(req:any,res:any,next:any){const publicCheckout=req.path==='/api/store/checkout'||req.path==='/api/store/checkout/quote'||req.path==='/api/store/orders/lookup'||(req.path.startsWith('/api/store/orders/')&&req.path.endsWith('/cancel'));if(req.path==='/auth/login'||req.path==='/auth/demo-login'||req.path==='/auth/password-reset/request'||req.path==='/auth/password-reset/confirm'||req.path==='/api/webhooks/stripe'||req.path==='/api/store/telemetry'||publicCheckout||req.path.startsWith('/api/demo/'))return next();const safe=['GET','HEAD','OPTIONS'].includes(req.method);if(safe)return next();const cookies=parseCookies(req.headers.cookie);const cookie=cookies[CSRF_COOKIE]||'';const header=String(req.headers['x-csrf-token']||'');if(!cookie||!header||cookie.length!==header.length||!timingSafeEqual(Buffer.from(cookie),Buffer.from(header)))return res.status(403).json({error:'CSRF_VALIDATION_FAILED'});next();}
 app.use(csrfGuard);
 async function auth(req:any,res:any,next:any){
  const cookies=parseCookies(req.headers.cookie); const token=cookies[SESSION_COOKIE]||'';
@@ -70,6 +71,19 @@ async function auth(req:any,res:any,next:any){
  try{const decoded:any=jwt.verify(token,JWT_SECRET,{algorithms:['HS256'],issuer:'mednova-api',audience:'mednova'});if(!validateJwtClaims(decoded,roles))return res.status(401).json({error:'INVALID_TOKEN'});if(decoded.sid){if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});const session=await query('SELECT id FROM auth_sessions WHERE id=$1 AND user_id=$2 AND token_hash=$3 AND revoked_at IS NULL AND expires_at>now()',[decoded.sid,decoded.sub,hashSessionToken(token)]);if(!session.rowCount)return res.status(401).json({error:'SESSION_REVOKED'});}req.user=decoded;next();}catch{return res.status(401).json({error:'INVALID_TOKEN'});}
 }
 function allow(...allowed:Role[]){return (req:any,res:any,next:any)=>{if(!req.user||!allowed.includes(req.user.role))return res.status(403).json({error:'FORBIDDEN'});next();};}
+// Guest checkout and tracking must work without a session, while a signed-in
+// buyer still gets their organisation price and order history.
+async function optionalAuth(req:any,_res:any,next:any){
+ const token=parseCookies(req.headers.cookie)[SESSION_COOKIE]||'';
+ if(!token||!JWT_SECRET)return next();
+ try{
+  const decoded:any=jwt.verify(token,JWT_SECRET,{algorithms:['HS256'],issuer:'mednova-api',audience:'mednova'});
+  if(!validateJwtClaims(decoded,roles))return next();
+  if(decoded.sid){if(!pool)return next();const session=await query('SELECT id FROM auth_sessions WHERE id=$1 AND user_id=$2 AND token_hash=$3 AND revoked_at IS NULL AND expires_at>now()',[decoded.sid,decoded.sub,hashSessionToken(token)]);if(!session.rowCount)return next();}
+  req.user=decoded;
+ }catch{/* anonymous checkout is intentional */}
+ next();
+}
 // Every request carries an RLS context. Stripe webhooks are HMAC-authenticated
 // and deliberately bypass tenant filters; admins see all tenants. Buyers and
 // staff are confined to their linked organization.
@@ -364,6 +378,7 @@ registerPhase1Routes({app,auth,allow,query,withTransaction});
 registerQuoteRoutes({app,auth,allow,query,withTransaction});
 registerAdminControlPlaneRoutes({app,auth,allow,query,withTransaction});
 registerStorefrontRoutes({app,query});
+registerCheckoutRoutes({app,query,withTransaction,auth,allow,optionalAuth});
 registerCommerceRoutes({app,query,withTransaction,auth,allow});
 registerSeoRoutes({app,query});
 registerProductEnrichmentRoutes({app,auth,allow,query,withTransaction});
