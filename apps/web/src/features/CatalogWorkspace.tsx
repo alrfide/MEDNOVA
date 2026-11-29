@@ -251,9 +251,11 @@ const STEPS: { key: string; label: string; icon: any }[] = [
 ];
 
 export default function CatalogWorkspace({ notify }: { notify: Notify }) {
-  const [tab, setTab] = useState<'products' | 'editor' | 'directories' | 'import' | 'reports' | 'knowledge'>('products');
+  const [tab, setTab] = useState<'products' | 'editor' | 'directories' | 'import' | 'reports' | 'knowledge' | 'sections'>('products');
+  const [section, setSection] = useState<string | null>(null);
   const [knowledgeText, setKnowledgeText] = useState('');
   const [knowledgeResult, setKnowledgeResult] = useState<any>(null);
+  const [importText, setImportText] = useState('');
   const [bulkVerifyText, setBulkVerifyText] = useState('');
   const [bulkVerifyResult, setBulkVerifyResult] = useState<any>(null);
   const [recalls, setRecalls] = useState<any[]>([]);
@@ -722,6 +724,7 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
 
     <div className="cat-tabs">
       {([
+        ['sections', Grid2X2, 'الأقسام', categoryNames.length],
         ['products', Package, 'المنتجات', products.length],
         ['editor', Plus, 'إضافة / تعديل', null],
         ['directories', Layers, 'التصنيفات والخصائص', categories.length],
@@ -735,7 +738,88 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
       ))}
     </div>
 
-    {tab === 'products' && <div className="cat-panel">
+
+        {tab === 'sections' && <div className="cat-panel"><div className="cat-panel-pad">
+      {!section ? <>
+        <div className="cat-section-head"><h3>أقسام الكتالوج (صفحات مستقلة)</h3><p>كل قسم يعرض أصنافه ومميزاته في صفحة مستقلة. اضغط على قسم لفتحه.</p></div>
+        <div className="cat-grid">
+          {categoryNames.map((c) => {
+            const items = products.filter((p) => p.category === c);
+            const cat = categories.find((x) => String(x.name) === c);
+            const stock = items.reduce((s, p) => s + p.stock, 0);
+            const value = items.reduce((s, p) => s + p.price * p.stock, 0);
+            const low = items.filter((p) => p.stock > 0 && p.stock <= 20).length;
+            const out = items.filter((p) => p.stock <= 0).length;
+            const T = TONES[categoryNames.indexOf(c) % TONES.length] || TONES[0];
+            return (
+              <article key={c} className="cat-card" style={{ cursor: 'pointer' }} onClick={() => setSection(c)}>
+                <div className="cat-media" style={{ '--m1': T[0], '--m2': T[1], '--mi': T[2] } as any}>
+                  <Layers className="cat-media-icon" size={46} strokeWidth={1.2} />
+                  <div className="cat-badges">
+                    <span className="cat-badge ok">{items.length} صنف</span>
+                    <span className={'cat-badge ' + (out ? 'danger' : low ? 'warn' : 'ok')}>{out ? 'نفد' : low ? 'منخفض' : 'متوفر'}</span>
+                  </div>
+                </div>
+                <div className="cat-body">
+                  <div className="cat-title">{c}</div>
+                  <div className="cat-sub">{(cat && cat.code) || '—'} · {(cat && cat.description) || 'قسم مستقل'}</div>
+                  <div className="cat-meta">
+                    <span><Package size={12} /> {items.length} صنف</span>
+                    <span><Boxes size={12} /> {stock.toLocaleString('ar')} وحدة</span>
+                    <span><Tag size={12} /> {value.toLocaleString('ar')} ر.ي</span>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+        {categoryNames.length === 0 && <div className="cat-empty"><b>لا توجد أقسام. أضف مجموعات من تبويب «التصنيفات والخصائص».</b></div>}
+      </> : <>
+        <div className="cat-section-head">
+          <button className="cat-btn sm ghost" onClick={() => setSection(null)}><ChevronLeft size={14} /> رجوع للأقسام</button>
+          <h3>{section}</h3>
+          <p>صفحة مستقلة للقسم — أصنافه، مخزونه، تقاريره ومميزاته.</p>
+        </div>
+        <div className="cat-stats">
+          <div className="cat-stat"><div className="cat-stat-icon"><Package size={19} /></div><div className="cat-stat-body"><span>أصناف القسم</span><strong>{products.filter((p) => p.category === section).length.toLocaleString('ar')}</strong><small>في هذا القسم</small></div></div>
+          <div className="cat-stat"><div className="cat-stat-icon"><Boxes size={19} /></div><div className="cat-stat-body"><span>إجمالي المخزون</span><strong>{products.filter((p) => p.category === section).reduce((s, p) => s + p.stock, 0).toLocaleString('ar')}</strong><small>وحدة</small></div></div>
+          <div className="cat-stat"><div className="cat-stat-icon"><Tag size={19} /></div><div className="cat-stat-body"><span>قيمة المخزون</span><strong>{products.filter((p) => p.category === section).reduce((s, p) => s + p.price * p.stock, 0).toLocaleString('ar')}</strong><small>ر.ي</small></div></div>
+          <div className="cat-stat"><div className="cat-stat-icon"><AlertCircle size={19} /></div><div className="cat-stat-body"><span>منخفض / نفد</span><strong>{products.filter((p) => p.category === section && p.stock > 0 && p.stock <= 20).length + products.filter((p) => p.category === section && p.stock <= 0).length}</strong><small>منخفض ونفد</small></div></div>
+        </div>
+        <div className="cat-toolbar">
+          <div className="cat-search"><Search size={16} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث في هذا القسم…" /></div>
+          <select className="cat-select" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">كل الأنواع</option>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          <select className="cat-select" value={stockFilter} onChange={(e) => setStockFilter(e.target.value)}><option value="">كل المخزون</option><option value="ok">متوفر</option><option value="low">منخفض</option><option value="out">نفد</option></select>
+          <select className="cat-select" value={sort} onChange={(e) => setSort(e.target.value)}><option value="name">الاسم</option><option value="sku">SKU</option><option value="priceAsc">السعر: الأقل</option><option value="priceDesc">السعر: الأعلى</option><option value="stock">المخزون</option></select>
+          <div className="cat-view"><button className={view === 'grid' ? 'on' : ''} onClick={() => setView('grid')}><Grid2X2 size={15} /></button><button className={view === 'table' ? 'on' : ''} onClick={() => setView('table')}><List size={15} /></button></div>
+        </div>
+        {products.filter((p) => p.category === section).length === 0 ? <div className="cat-empty"><b>لا توجد أصناف في هذا القسم</b></div>
+          : view === 'grid' ? <div className="cat-grid">{products.filter((p) => p.category === section).map((p) => {
+              const T = TONES[categoryNames.indexOf(p.category) % TONES.length] || TONES[0];
+              const ProductIcon = ICONS[p.kind] || Package;
+              const stockState = p.stock <= 0 ? 'danger' : p.stock <= 20 ? 'warn' : 'ok';
+              return (
+                <article key={p.id} className="cat-card" onClick={() => openEdit(p)}>
+                  <div className="cat-media" style={{ '--m1': T[0], '--m2': T[1], '--mi': T[2] } as any}>
+                    {p.image ? <img src={imageSrc(p.image)} alt={p.name} /> : <ProductIcon className="cat-media-icon" size={46} strokeWidth={1.2} />}
+                    <div className="cat-badges"><span className={'cat-badge ' + (p.status === 'active' ? 'ok' : 'mute')}>{STATUSES.find(([v]) => v === p.status)?.[1] || p.status}</span><span className={'cat-badge ' + stockState}>{p.stock <= 0 ? 'نفد' : p.stock <= 20 ? 'منخفض' : 'متوفر'}</span></div>
+                  </div>
+                  <div className="cat-body">
+                    <div className="cat-title">{p.name}</div>
+                    <div className="cat-sub">{p.sku} · {p.kind}</div>
+                    <div className="cat-meta"><span><Package size={12} /> {p.stock} وحدة</span><span><Tag size={12} /> {p.price.toLocaleString('ar')} ر.ي</span></div>
+                  </div>
+                </article>
+              );
+            })}</div>
+          : <div className="cat-table-wrap"><table className="cat-table"><thead><tr><th>SKU</th><th>الصنف</th><th>النوع</th><th>المخزون</th><th>السعر</th><th>الحالة</th></tr></thead><tbody>{products.filter((p) => p.category === section).map((p) => <tr key={p.id} onClick={() => openEdit(p)} style={{ cursor: 'pointer' }}><td className="cat-code">{p.sku}</td><td>{p.name}</td><td>{KINDS.find(([v]) => v === p.kind)?.[1] || p.kind}</td><td className="cat-num">{p.stock}</td><td className="cat-num">{p.price.toLocaleString('ar')}</td><td>{p.status}</td></tr>)}</tbody></table></div>
+        }
+        <div className="cat-note" style={{ marginTop: 12 }}>صفحة مستقلة للقسم: {section}. تصفية، بحث، عرض شبكي/جدولي، تعديل صنف، مخزون/قيمة/تنبيهات.</div>
+      </>}
+    </div></div>}
+
+
+        {tab === 'products' && <div className="cat-panel">
       <div className="cat-toolbar">
         <div className="cat-search"><Search size={16} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث بالاسم أو SKU أو الباركود…" /></div>
         <select className="cat-select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">كل المجموعات</option>{categoryNames.map((c) => <option key={c} value={c}>{c}</option>)}</select>
@@ -1073,9 +1157,9 @@ export default function CatalogWorkspace({ notify }: { notify: Notify }) {
       {knowledgeResult && <pre className="cat-note" style={{ whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>{JSON.stringify(knowledgeResult, null, 2)}</pre>}
 
       <div className="cat-section-head" style={{ marginTop: 16 }}><h3>استيراد نص (CSV/TSV)</h3></div>
-      <textarea className="cat-textarea" value={bulkVerifyText === '' ? '' : bulkVerifyText} onChange={(e) => setBulkVerifyText(e.target.value)} placeholder="SKU,الاسم,..." style={{ minHeight: 80 }} />
+      <textarea className="cat-textarea" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder="SKU,الاسم,..." style={{ minHeight: 80 }} />
       <div className="cat-actions">
-        <button className="cat-btn ghost" disabled={busy || !bulkVerifyText.trim()} onClick={async () => { setBusy(true); try { const d: any = await apiRequest('/api/db/import/text', { method: 'POST', body: { text: bulkVerifyText, format: bulkVerifyText.includes('\\t') ? 'tsv' : 'csv' } }); setKnowledgeResult(d); notify('تم تحليل ' + d.rowCount + ' سطر'); } catch (e: any) { notify('تعذر التحليل: ' + e.message); } finally { setBusy(false); } }}><FileSpreadsheet size={14} /> تحليل</button>
+        <button className="cat-btn ghost" disabled={busy || !importText.trim()} onClick={async () => { setBusy(true); try { const d: any = await apiRequest('/api/db/import/text', { method: 'POST', body: { text: importText, format: importText.includes('\\t') ? 'tsv' : 'csv' } }); setKnowledgeResult(d); notify('تم تحليل ' + d.rowCount + ' سطر'); } catch (e: any) { notify('تعذر التحليل: ' + e.message); } finally { setBusy(false); } }}><FileSpreadsheet size={14} /> تحليل</button>
       </div>
 
       <div className="cat-section-head" style={{ marginTop: 16 }}><h3>تأكيد جماعي (Bulk review)</h3><p>أدخل كل سطر: <code>productId:fieldCode</code></p></div>
