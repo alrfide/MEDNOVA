@@ -77,6 +77,99 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
     const admin = await login('admin', 'Admin@Mednova2026');
     const buyer = await login('buyer', 'Buyer@Mednova2026');
 
+    await t.test('admin account switching is admin-only, audited and reversible', async () => {
+      const list = await call('/api/admin/account-switch/accounts', { session: admin });
+      assert.equal(list.status, 200, JSON.stringify(list.data));
+      assert.equal(list.data.currentUserId, admin.user.id);
+      assert.ok(list.data.items.some((user) => user.id === buyer.user.id), 'buyer must be selectable');
+      assert.ok(!('password_hash' in (list.data.items[0] || {})), 'account list must not expose password hashes');
+
+      const forbidden = await call('/api/admin/account-switch', {
+        method: 'POST', session: buyer, body: { userId: admin.user.id },
+      });
+      assert.equal(forbidden.status, 403);
+
+      const self = await call('/api/admin/account-switch', {
+        method: 'POST', session: admin, body: { userId: admin.user.id },
+      });
+      assert.equal(self.status, 409);
+      assert.equal(self.data.error, 'SELF_SWITCH_BLOCKED');
+
+      const disabled = (await db.query(
+        "INSERT INTO app_users(username,full_name,password_hash,role,status) SELECT $1,$2,password_hash,'buyer','disabled' FROM app_users WHERE id=$3 RETURNING id",
+        [`itestdisabled${suffix.toLowerCase()}`, 'Disabled Test Account', buyer.user.id],
+      )).rows[0];
+      cleanup(() => db.query('DELETE FROM app_users WHERE id=$1', [disabled.id]));
+      const withDisabled = await call('/api/admin/account-switch/accounts', { session: admin });
+      assert.equal(withDisabled.status, 200, JSON.stringify(withDisabled.data));
+      assert.ok(withDisabled.data.items.some((user) => user.id === disabled.id && user.status === 'disabled'), 'disabled accounts must still be listed');
+      const disabledSwitch = await call('/api/admin/account-switch', {
+        method: 'POST', session: admin, body: { userId: disabled.id },
+      });
+      assert.equal(disabledSwitch.status, 409);
+      assert.equal(disabledSwitch.data.error, 'USER_INACTIVE');
+
+      const started = await call('/api/admin/account-switch', {
+        method: 'POST', session: admin, body: { userId: buyer.user.id },
+      });
+      assert.equal(started.status, 200, JSON.stringify(started.data));
+      assert.equal(started.data.user.id, buyer.user.id);
+      assert.equal(started.data.user.role, 'buyer');
+      assert.ok(started.data.switchId);
+      const switched = { cookie: started.cookie, csrf: started.csrf };
+
+      const me = await call('/auth/me', { session: switched });
+      assert.equal(me.status, 200, JSON.stringify(me.data));
+      assert.equal(me.data.user.role, 'buyer');
+      assert.equal(me.data.canSwitchAccounts, false);
+      assert.equal(me.data.impersonation.actor.id, admin.user.id);
+      assert.equal(me.data.impersonation.switchId, started.data.switchId);
+
+      const nested = await call('/api/admin/account-switch', {
+        method: 'POST', session: switched, body: { userId: admin.user.id },
+      });
+      assert.equal(nested.status, 403);
+
+      const noCsrf = await call('/api/admin/account-switch/return', {
+        method: 'POST', session: { cookie: switched.cookie },
+      });
+      assert.equal(noCsrf.status, 403);
+
+      const returned = await call('/api/admin/account-switch/return', {
+        method: 'POST', session: switched,
+      });
+      assert.equal(returned.status, 200, JSON.stringify(returned.data));
+      assert.equal(returned.data.user.id, admin.user.id);
+      const restored = { cookie: returned.cookie, csrf: returned.csrf };
+      const meAgain = await call('/auth/me', { session: restored });
+      assert.equal(meAgain.status, 200, JSON.stringify(meAgain.data));
+      assert.equal(meAgain.data.user.role, 'admin');
+      assert.equal(meAgain.data.canSwitchAccounts, true);
+      assert.equal(meAgain.data.impersonation, null);
+
+      const audits = (await db.query(
+        "SELECT action FROM audit_events WHERE metadata->>'switchId'=$1 ORDER BY created_at ASC, action DESC",
+        [started.data.switchId],
+      )).rows.map((row) => row.action);
+      assert.deepEqual(audits, ['account_switch_started', 'account_switch_returned']);
+      cleanup(() => db.query("DELETE FROM audit_events WHERE metadata->>'switchId'=$1", [started.data.switchId]));
+
+      // Logging out during an active switch must revoke both the switched
+      // session and the administrator's preserved origin session. Use a
+      // separate admin login so the shared session above stays usable.
+      const admin2 = await login('admin', 'Admin@Mednova2026');
+      const started2 = await call('/api/admin/account-switch', {
+        method: 'POST', session: admin2, body: { userId: buyer.user.id },
+      });
+      assert.equal(started2.status, 200, JSON.stringify(started2.data));
+      const switched2 = { cookie: started2.cookie, csrf: started2.csrf };
+      const loggedOut = await call('/auth/logout', { method: 'POST', session: switched2 });
+      assert.equal(loggedOut.status, 200, JSON.stringify(loggedOut.data));
+      const afterLogout = await call('/auth/me', { session: admin2 });
+      assert.equal(afterLogout.status, 401, 'logout during a switch must revoke the origin admin session');
+      cleanup(() => db.query("DELETE FROM audit_events WHERE metadata->>'switchId'=$1", [started2.data.switchId]));
+    });
+
     await t.test('published-only pages, preview token hashing, revocation and expiry', async () => {
       const slug = `test-page-${suffix.toLowerCase()}`;
       const created = await call('/api/admin/pages', {
@@ -446,18 +539,21 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
 
     await t.test('store buyer registration creates a buyer session', async () => {
       const username = `itestreg${suffix.toLowerCase()}`;
+      const phone = `77${String(parseInt(suffix.slice(0, 6), 16)).padStart(7, '0').slice(-7)}`;
       const result = await call('/auth/register', {
         method: 'POST',
-        body: { username, password: 'TestPass123!@#', full_name: 'Integration Test Buyer', email: `${username}@test.com`, phone: '770000999' },
+        body: { username, password: 'TestPass123!@#', full_name: 'Integration Test Buyer', email: `${username}@test.com`, phone },
       });
       assert.equal(result.status, 201, JSON.stringify(result.data));
       assert.equal(result.data.user.role, 'buyer');
       assert.equal(result.data.user.status, 'active');
       assert.ok(result.cookie.includes('mednova_session'), 'registration must set a session cookie');
       assert.ok(result.cookie.includes('mednova_csrf'), 'registration must set a CSRF cookie');
-      cleanup(() => db.query('DELETE FROM audit_events WHERE actor_id=$1', [result.data.user.id]));
-      cleanup(() => db.query('DELETE FROM auth_sessions WHERE user_id=$1', [result.data.user.id]));
+      // Cleanups run in reverse order: audit rows first, then sessions, then the
+      // user, because audit_events.actor_id has no cascade.
       cleanup(() => db.query('DELETE FROM app_users WHERE id=$1', [result.data.user.id]));
+      cleanup(() => db.query('DELETE FROM auth_sessions WHERE user_id=$1', [result.data.user.id]));
+      cleanup(() => db.query('DELETE FROM audit_events WHERE actor_id=$1', [result.data.user.id]));
     });
 
     await t.test('store checkout requires authentication', async () => {

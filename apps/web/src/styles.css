@@ -29,3 +29,33 @@
 .store-order-admin-convert small{font-size:11px;color:#64748b}
 .store-order-admin-convert select{padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;max-width:220px;font-family:inherit}
 .link-btn{background:transparent;border:0;color:#2563eb;font-weight:800;cursor:pointer;padding:0}
+
+/* Admin account switching (post-Phase 6) */
+.account-switch-trigger{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:10px;padding:9px 10px;border:1px solid #3a7191;border-radius:9px;background:#0d3b5e;color:#e8f3fb;font-size:11px;font-weight:700;cursor:pointer}
+.account-switch-trigger:hover{background:#124b73}
+.account-switch-trigger.return{background:#18b9b0;border-color:#18b9b0;color:#062f3b}
+.account-switch-trigger:disabled{opacity:.6;cursor:wait}
+.impersonation-banner{display:flex;align-items:center;gap:12px;padding:11px 20px;background:#fff7e6;border-bottom:1px solid #f2d39a;color:#7c4a03;font-size:12px}
+.impersonation-banner>svg{flex-shrink:0;color:#c17a29}
+.impersonation-banner>div{display:flex;flex-direction:column;gap:2px;flex:1;min-width:200px}
+.impersonation-banner b{font-size:12px}
+.impersonation-banner span{color:#8a5a12}
+.impersonation-banner .ghost{background:#fff;border-color:#e7c98e;color:#7c4a03;white-space:nowrap}
+.account-switch-backdrop{position:fixed;inset:0;z-index:80;background:rgba(4,24,39,.55);display:grid;place-items:center;padding:18px}
+.account-switch-panel{width:min(620px,100%);max-height:82vh;overflow:auto;background:#fff;border-radius:18px;padding:22px;box-shadow:0 24px 80px #001a2b66}
+.account-switch-head{display:flex;align-items:flex-start;gap:14px;justify-content:space-between}
+.account-switch-head h2{margin:3px 0 5px;font-size:20px;color:#123f60}
+.account-switch-head p{margin:0;font-size:12px;line-height:1.7;color:#6b8191}
+.account-switch-search{display:flex;align-items:center;gap:8px;background:#f4f8fb;border:1px solid #e3edf3;border-radius:10px;padding:10px 12px;margin:16px 0;color:#7893a6}
+.account-switch-search input{border:0;background:transparent;outline:0;width:100%;font-size:13px;color:#183b55}
+.account-switch-list{display:flex;flex-direction:column;gap:8px}
+.account-switch-row{display:flex;align-items:center;gap:11px;border:1px solid #e8eff4;border-radius:12px;padding:10px 12px;background:#fbfdff}
+.account-switch-row.current{border-color:#18b9b0;background:#f1fbfa}
+.account-switch-avatar{width:36px;height:36px;border-radius:50%;background:#d8f1ee;color:#0d8c89;display:grid;place-items:center;font-weight:800;flex-shrink:0}
+.account-switch-meta{flex:1;min-width:0}
+.account-switch-meta b{display:block;font-size:13px;color:#183b55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.account-switch-meta small{display:block;font-size:11px;color:#7e95a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.account-switch-go{padding:7px 14px;font-size:11px;white-space:nowrap}
+.account-switch-go:disabled{opacity:.45;cursor:not-allowed}
+.account-switch-note{display:flex;align-items:center;gap:7px;margin:16px 0 0;font-size:11px;color:#7e95a6;line-height:1.6}
+@media(max-width:760px){.impersonation-banner{align-items:flex-start;flex-wrap:wrap;padding:10px 12px}.impersonation-banner>div{flex-basis:calc(100% - 30px)}.account-switch-panel{padding:16px}.account-switch-row{flex-wrap:wrap}.account-switch-meta{flex-basis:calc(100% - 50px)}.account-switch-go{margin-right:auto}}
