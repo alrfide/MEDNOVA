@@ -23,7 +23,7 @@ import './publicStorefront.css';
 
 type AnyRecord = Record<string, any>;
 type Route = {
-  kind: 'root' | 'page' | 'preview' | 'section' | 'checkout' | 'order' | 'account' | 'login' | 'register' | 'unknown';
+  kind: 'root' | 'page' | 'preview' | 'section' | 'checkout' | 'order' | 'account' | 'login' | 'register' | 'about' | 'privacy' | 'unknown';
   slug?: string;
   token?: string;
   orderNo?: string;
@@ -134,6 +134,8 @@ function parseRoute(): Route {
   if (parts[1] === 'account') return {kind: 'account'};
   if (parts[1] === 'login') return {kind: 'login'};
   if (parts[1] === 'register') return {kind: 'register'};
+  if (parts[1] === 'about') return {kind: 'about'};
+  if (parts[1] === 'privacy') return {kind: 'privacy'};
   return {kind: 'root'};
 }
 
@@ -684,6 +686,8 @@ export default function PublicStorefront() {
     else if (route.kind === 'account') document.title = `${locale === 'en' ? 'My orders' : 'طلباتي'} | ${storeName || 'MEDNOVA'}`;
     else if (route.kind === 'login') document.title = `${locale === 'en' ? 'Sign in' : 'تسجيل الدخول'} | ${storeName || 'MEDNOVA'}`;
     else if (route.kind === 'register') document.title = `${locale === 'en' ? 'Create account' : 'إنشاء حساب'} | ${storeName || 'MEDNOVA'}`;
+    else if (route.kind === 'about') document.title = `${locale === 'en' ? 'About us' : 'من نحن'} | ${storeName || 'MEDNOVA'}`;
+    else if (route.kind === 'privacy') document.title = `${locale === 'en' ? 'Privacy policy' : 'سياسة الخصوصية'} | ${storeName || 'MEDNOVA'}`;
   }, [route.kind, route.orderNo, locale, storeName]);
 
   useEffect(() => {
@@ -826,7 +830,9 @@ export default function PublicStorefront() {
       }
       return next;
     });
-  }, [cartKey]);
+    const productName = locale === 'en' && textOf(product.name_en, 'en') ? textOf(product.name_en, 'en') : textOf(product.name, locale);
+    setNotice(locale === 'en' ? `Added ${productName} to cart.` : `تمت إضافة ${productName} إلى السلة.`);
+  }, [cartKey, locale]);
   const changeLineQuantity = useCallback((lineKey: string, quantity: number) => {
     setCart((current) => updateCartLineByKey(current, lineKey, clampQuantity(quantity), cartKey));
   }, [cartKey]);
@@ -1088,6 +1094,20 @@ export default function PublicStorefront() {
   const openRegister = (returnTo?: string) => {
     const target = returnTo ? `/store/register?returnTo=${encodeURIComponent(returnTo)}` : '/store/register';
     window.history.pushState({}, '', target);
+    setRoute(parseRoute());
+    setDetailId('');
+    setCartOpen(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const openAbout = () => {
+    window.history.pushState({}, '', '/store/about');
+    setRoute(parseRoute());
+    setDetailId('');
+    setCartOpen(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const openPrivacy = () => {
+    window.history.pushState({}, '', '/store/privacy');
     setRoute(parseRoute());
     setDetailId('');
     setCartOpen(false);
@@ -1528,7 +1548,7 @@ export default function PublicStorefront() {
   // instead of only narrowing the home catalog in place.
   const isSection = route.kind === 'section';
   const isStandalone = route.kind === 'checkout' || route.kind === 'order' || route.kind === 'account'
-    || route.kind === 'login' || route.kind === 'register';
+    || route.kind === 'login' || route.kind === 'register' || route.kind === 'about' || route.kind === 'privacy';
   const sectionCategory = isSection ? findCategoryBySlug(storeCategories, route.slug || '') : null;
   const sectionIndex = sectionCategory
     ? storeCategories.findIndex((item: AnyRecord) => String(item.id) === String(sectionCategory.id)) : -1;
@@ -1582,20 +1602,7 @@ export default function PublicStorefront() {
             title={locale === 'en' ? 'العربية' : 'English'}>
             <Languages size={16}/>{locale === 'en' ? 'العربية' : 'English'}
           </button>
-          {deliveryZones.length > 0 && <label className="ps-zone">
-            <span className="ps-sr-only">{locale === 'en' ? 'Delivery zone' : 'منطقة التوصيل'}</span>
-            <Truck size={15}/>
-            <select value={deliveryZoneCode} aria-label={locale === 'en' ? 'Delivery zone' : 'منطقة التوصيل'}
-              onChange={(event) => {
-                const next = event.target.value;
-                try { localStorage.setItem('mednova_store_zone', next); } catch { /* storage disabled */ }
-                setDeliveryZoneCode(next);
-              }}>
-              {deliveryZones.map((zone: AnyRecord) => <option key={String(zone.code)} value={String(zone.code)}>
-                {locale === 'en' ? zone.nameEn || zone.name : zone.name}
-              </option>)}
-            </select>
-          </label>}
+          {/* Delivery zone selector moved to checkout (buyer-only) */}
           {channels.length > 0 && <label className="ps-channel">
             <span className="ps-sr-only">{locale === 'en' ? 'Sales channel' : 'قناة البيع'}</span>
             <Globe2 size={15}/>
@@ -1648,9 +1655,9 @@ export default function PublicStorefront() {
               </li>)}
             </ul>}
           </form>
-          <button type="button" className="ps-fav-btn" onClick={() => setFavoritesOpen(true)} aria-label={`${locale === 'en' ? 'Favourites' : 'المفضلة'} (${favorites.length})`}>
+          {signedIn && <button type="button" className="ps-fav-btn" onClick={() => setFavoritesOpen(true)} aria-label={`${locale === 'en' ? 'Favourites' : 'المفضلة'} (${favorites.length})`}>
             <Heart size={19}/><span>{favorites.length}</span>
-          </button>
+          </button>}
           <button type="button" className="ps-cart-btn" onClick={() => setCartOpen(true)} aria-label={`${locale === 'en' ? 'Cart' : 'السلة'} (${cartCount})`}>
             <ShoppingCart size={19}/><span>{cartCount}</span>
           </button>
@@ -1675,10 +1682,10 @@ export default function PublicStorefront() {
           }}>
           {locale === 'en' ? 'Sections' : 'الأقسام'}
         </button>
-        <button type="button" className={route.kind === 'account' ? 'on' : undefined}
+        {signedIn && <button type="button" className={route.kind === 'account' ? 'on' : undefined}
           aria-current={route.kind === 'account' ? 'page' : undefined} onClick={openAccount}>
           {locale === 'en' ? 'My orders' : 'طلباتي'}
-        </button>
+        </button>}
         {menuFor('header').map((menu) => menuNode(menu, 'header'))}
       </nav>
     </header>
@@ -1737,8 +1744,40 @@ export default function PublicStorefront() {
                   setCart(loadBuyerCart());
                   window.scrollTo({top: 0, behavior: 'smooth'});
                 }}/>
-              : <StoreAccount locale={locale} currency={currency} signedIn={signedIn} onBack={goHome}
-                  onOpenOrder={openOrder} onReorder={reorderLines}/>)}
+              : route.kind === 'about'
+                ? <section className="ps-static-page" aria-label={locale === 'en' ? 'About us' : 'من نحن'}>
+                    <nav className="ps-breadcrumb"><button type="button" onClick={goHome}>{locale === 'en' ? 'Store' : 'المتجر'}</button><span aria-hidden="true">/</span><span aria-current="page">{locale === 'en' ? 'About us' : 'من نحن'}</span></nav>
+                    <h1>{locale === 'en' ? 'About MEDNOVA' : 'من نحن — MEDNOVA'}</h1>
+                    <p>{locale === 'en'
+                      ? 'MEDNOVA is a wholesale medical commerce platform serving pharmacies, hospitals, clinics and medical centres across Yemen. We connect licensed suppliers with healthcare providers, offering genuine products with clear specifications, live availability and specialist support.'
+                      : 'MEDNOVA منصة تجارة طبية بالجملة تخدم الصيدليات والمستشفيات والعيادات والمراكز الطبية في جميع أنحاء اليمن. نربط الموردين المعتمدين بمقدمي الرعاية الصحية، ونوفر منتجات أصلية بمواصفات واضحة، وتوفر لحظي، ودعم متخصص.'}</p>
+                    <h2>{locale === 'en' ? 'Our mission' : 'مهمتنا'}</h2>
+                    <p>{locale === 'en'
+                      ? 'To make medical supplies accessible, affordable and traceable — from supplier to patient — with full compliance to Yemeni health regulations.'
+                      : 'جعل المستلزمات الطبية متاحة ومتكلفة ومعقّبة — من المورد إلى المريض — مع الامتثال الكامل للأنظمة الصحية اليمنية.'}</p>
+                    <h2>{locale === 'en' ? 'Contact' : 'التواصل'}</h2>
+                    <p>{locale === 'en' ? 'Phone' : 'الهاتف'}: {phone || '—'} · {locale === 'en' ? 'Address' : 'العنوان'}: {address || '—'}</p>
+                    <button type="button" className="ps-link" onClick={goHome}>{locale === 'en' ? 'Back to store' : 'العودة للمتجر'}</button>
+                  </section>
+                : route.kind === 'privacy'
+                  ? <section className="ps-static-page" aria-label={locale === 'en' ? 'Privacy policy' : 'سياسة الخصوصية'}>
+                      <nav className="ps-breadcrumb"><button type="button" onClick={goHome}>{locale === 'en' ? 'Store' : 'المتجر'}</button><span aria-hidden="true">/</span><span aria-current="page">{locale === 'en' ? 'Privacy policy' : 'سياسة الخصوصية'}</span></nav>
+                      <h1>{locale === 'en' ? 'Privacy policy' : 'سياسة الخصوصية'}</h1>
+                      <p>{locale === 'en'
+                        ? 'We collect only the data needed to process your orders: name, phone, email, delivery address and order history. We never sell your data to third parties.'
+                        : 'نجمع فقط البيانات الضرورية لمعالجة طلباتك: الاسم، الهاتف، البريد الإلكتروني، عنوان التوصيل، وسجل الطلبات. لا نبيع بياناتك لأطراف ثالثة.'}</p>
+                      <h2>{locale === 'en' ? 'Data security' : 'أمان البيانات'}</h2>
+                      <p>{locale === 'en'
+                        ? 'Sessions use HttpOnly cookies with CSRF protection. Passwords are hashed with scrypt. All traffic must use HTTPS in production.'
+                        : 'الجلسات تستخدم كوكيز HttpOnly مع حماية CSRF. كلمات المرور مُعمّاة بـ scrypt. يجب استخدام HTTPS في الإنتاج.'}</p>
+                      <h2>{locale === 'en' ? 'Your rights' : 'حقوقك'}</h2>
+                      <p>{locale === 'en'
+                        ? 'You may request deletion of your account and order history by contacting support. Guest orders are tracked via order number and phone only.'
+                        : 'يمكنك طلب حذف حسابك وسجل طلباتك عبر التواصل مع الدعم. طلبات الضيوف تُتتبّع عبر رقم الطلب والهاتف فقط.'}</p>
+                      <button type="button" className="ps-link" onClick={goHome}>{locale === 'en' ? 'Back to store' : 'العودة للمتجر'}</button>
+                    </section>
+                  : <StoreAccount locale={locale} currency={currency} signedIn={signedIn} onBack={goHome}
+                      onOpenOrder={openOrder} onReorder={reorderLines}/>)}
       {!isStandalone && <>
       {!isSection && blocks.length > 0 && <div className="ps-blocks">{blocks.map(renderBlock)}</div>}
       {route.kind === 'preview' && pageData?.productId && !detailId && contentModules.length > 0
@@ -2078,6 +2117,10 @@ export default function PublicStorefront() {
       <div><b>{storeName || 'MEDNOVA'}</b>{slogan && <p>{slogan}</p>}</div>
       <div>{address && <span><MapPin size={13}/>{address}</span>}{phone && <a href={`tel:${phone}`}><Phone size={13}/>{phone}</a>}</div>
       <nav>{menuFor('footer').map((menu) => menuNode(menu, 'footer'))}</nav>
+      <nav className="ps-footer-links">
+        <button type="button" onClick={openAbout}>{locale === 'en' ? 'About us' : 'من نحن'}</button>
+        <button type="button" onClick={openPrivacy}>{locale === 'en' ? 'Privacy policy' : 'سياسة الخصوصية'}</button>
+      </nav>
       <small>© {new Date().getFullYear()} MEDNOVA</small>
     </footer>
 
