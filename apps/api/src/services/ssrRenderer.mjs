@@ -76,7 +76,7 @@ function Hero({ block, locale }) {
     h('div', { className: 'ps-hero-copy' },
       h('h1', null, localized(cfg.title ?? block.title, locale)),
       h('p', null, localized(cfg.subtitle ?? cfg.description, locale)),
-      cfg.ctaLabel ? h('a', { className: 'ps-button', href: text(cfg.ctaHref, '/store') }, localized(cfg.ctaLabel, locale)) : null));
+      cfg.ctaLabel ? h('a', { className: 'ps-button', href: safeMediaUrl(cfg.ctaHref ?? cfg.ctaLink ?? cfg.link ?? '/store') || '/store' }, localized(cfg.ctaLabel, locale)) : null));
 }
 
 function RichText({ block, locale }) {

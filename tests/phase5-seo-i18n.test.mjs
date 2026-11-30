@@ -63,6 +63,25 @@ test('Phase 5.1 SSR emits safe canonical, hreflang, escaping and allowlisted OG 
   assert.doesNotMatch(html, /evil\.example/);
 });
 
+test('Phase 5.2 SSR and sitemap stay published-only and section routes are reachable', () => {
+  assert.ok(seoRoutes.includes('AND NOT EXISTS (SELECT 1 FROM vw_noncompliant_products nc WHERE nc.product_id=p.id)'),
+    'SSR products must use the public compliance gate');
+  assert.ok(seoRoutes.includes('safeMediaUrl(row.image)'), 'SSR images must use the shared allowlist');
+  assert.ok(seoRoutes.includes("app.get('/store/section/:code'"), 'section SSR route is missing');
+  assert.ok(seoRoutes.includes('Disallow: /store/checkout'), 'transactional routes must not be indexed');
+  assert.ok(seoRoutes.includes('<lastmod>'), 'sitemap must carry publication dates');
+  assert.ok(!seoRoutes.includes('FROM store_pages'), 'SEO must read published snapshots only');
+  assert.ok(renderer.includes('cfg.ctaHref ?? cfg.ctaLink ?? cfg.link'), 'published hero links must be honoured');
+  assert.ok(renderer.includes('safeMediaUrl(cfg.ctaHref'), 'hero links must be allowlisted');
+  const server = read('server.js');
+  const dockerNginx = read('infra/nginx/default.conf');
+  const vpsNginx = read('deploy/vps/nginx-mednova.conf');
+  assert.ok(server.includes("p.startsWith('/store/section/')"), 'Hostinger entry must proxy section SSR');
+  assert.ok(dockerNginx.includes('location /store/section/'), 'Docker nginx must proxy section SSR');
+  assert.ok(vpsNginx.includes('location = /store'), 'VPS nginx must proxy SSR routes');
+  assert.ok(vpsNginx.includes('location /store/section/'), 'VPS nginx must proxy section SSR');
+});
+
 test('Phase 5.1 keeps SSR browser-global-free and shares the SPA title rule', () => {
   assert.ok(renderer.includes('import { safeMediaUrl }'), 'SSR images must use the shared allowlist');
   assert.ok(renderer.includes('const seoText ='), 'SSR SEO text resolution is missing');

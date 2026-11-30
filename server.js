@@ -66,7 +66,7 @@ function serveStatic(req, res) {
 http.createServer((req, res) => {
   const p = req.url || '/';
   const seoPath = p === '/store' || p.startsWith('/store?') || p.startsWith('/store/page/')
-    || p === '/robots.txt' || p === '/sitemap.xml';
+    || p.startsWith('/store/section/') || p === '/robots.txt' || p === '/sitemap.xml';
   const proxyPath = p.startsWith('/api/') || p.startsWith('/auth/') || p.startsWith('/uploads/')
     || p === '/health' || p === '/metrics' || seoPath;
   if (proxyPath) return proxy(req, res);
