@@ -246,3 +246,15 @@ The product quantity conversion helper uses a single stock base unit. For exampl
 - Stage 59: finance on PostgreSQL — invoices from shipped orders, transactional payments with overpayment protection, executive dashboard and reports wired live.
 - Stage 60: organizations update API, server pricing rules, and offers (migration 008) with full UI.
 - Stage 61: closing verification on a fresh database — migrations 001–008 from scratch, all 7 live HTTP tests pass, 298 automated tests with 0 failures, production build green. See `docs/COMPLETION_61_FULL_PLATFORM_2026-11-26.md`.
+
+## Delivery phases 1–5 — 2026-11-30
+
+The historical milestones above remain for traceability. The completed delivery phases are documented separately:
+
+- Phase 1 — catalog foundation: `docs/PHASE1_CATALOG_2026-11-27.md`.
+- Phase 2 — world-class platform hardening: `docs/PHASE2_WORLDCLASS_2026-11-29.md`.
+- Phase 3 — baseline and CI restoration: `docs/PHASE3_BASELINE_CI_2026-11-29.md`.
+- Phase 4 — discovery and merchandising: `docs/PHASE4_DISCOVERY_MERCHANDISING_2026-11-29.md`.
+- Phase 5 — publishing, SSR and SEO: `docs/PHASE5_PUBLISH_SSR_SEO_2026-11-30.md`.
+
+Phase 5 keeps the public storefront anonymous (`/store` never calls `/auth/me`), serves localized SSR metadata with a single canonical origin, limits HTML and `sitemap.xml` to published/compliant sellable content, and adds explicit deployment routing and environment guidance. No Phase 5 migration was needed; the committed seed remains restorable on PostgreSQL 16.
