@@ -54,6 +54,8 @@ DATABASE_URL=postgres://mednova:${DB_PASSWORD}@localhost:5432/mednova
 DB_POOL_MAX=10
 JWT_SECRET=${JWT_SECRET}
 CORS_ORIGIN=https://${DOMAIN}
+PUBLIC_STORE_URL=https://${DOMAIN}
+STORE_BASE_URL=https://${DOMAIN}
 AUTO_MIGRATE=true
 ENABLE_DEMO_AUTH=false
 PASSWORD_RESET_DEBUG_RETURN_TOKEN=false
@@ -61,10 +63,19 @@ PASSWORD_RESET_DELIVERY_URL=
 PASSWORD_RESET_DELIVERY_SECRET=
 EOF
   chmod 600 .env.production
-  echo "Generated .env.production (DB password + JWT secret inside)."
+  echo "Generated .env.production (DB password + JWT secret + canonical origin)."
 else
   echo ".env.production already exists — kept as-is."
 fi
+
+# Older installs may predate the SSR/SEO canonical origin. Add only missing
+# keys; never overwrite an operator's existing value.
+for KEY in PUBLIC_STORE_URL STORE_BASE_URL; do
+  if ! grep -q "^${KEY}=" .env.production; then
+    printf '%s=https://%s\n' "${KEY}" "${DOMAIN}" >> .env.production
+    echo "Added missing ${KEY}=https://${DOMAIN} to .env.production."
+  fi
+done
 
 # --- Build (VITE_API_BASE_URL=/ makes the web app call the SAME origin,
 # so Nginx can proxy /api and /auth and the session cookies work) ---
@@ -92,4 +103,7 @@ echo "     node apps/api/scripts/seed-admin.mjs"
 echo "2) Enable HTTPS (needs your domain's DNS already pointing at this server):"
 echo "   certbot --nginx -d ${DOMAIN}"
 echo "   then open https://${DOMAIN} and log in."
+echo "After any future web rebuild, restart the API so SSR uses the new dist assets:"
+echo "   sudo -u mednova bash -c 'cd /opt/mednova && VITE_API_BASE_URL=/ npm run build'"
+echo "   systemctl restart mednova && nginx -t && systemctl reload nginx"
 echo "Check status any time: systemctl status mednova | curl -s http://127.0.0.1:4100/health"

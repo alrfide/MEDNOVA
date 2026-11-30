@@ -82,6 +82,45 @@ test('Phase 5.2 SSR and sitemap stay published-only and section routes are reach
   assert.ok(vpsNginx.includes('location /store/section/'), 'VPS nginx must proxy section SSR');
 });
 
+test('Phase 5.3 deployment routing and canonical origin are documented and wired', () => {
+  const vpsEnv = read('deploy/vps/env.production.example');
+  const rootEnv = read('.env.example');
+  const compose = read('docker-compose.yml');
+  const deployScript = read('deploy/vps/deploy-vps.sh');
+  const vpsNginx = read('deploy/vps/nginx-mednova.conf');
+  const dockerNginx = read('infra/nginx/default.conf');
+  const hostingerSteps = read('deploy/hostinger/STEPS_AR.md');
+  const hostingerReadme = read('deploy/hostinger/README_AR.md');
+  const vpsReadme = read('deploy/vps/README_AR.md');
+  const hosting = read('docs/HOSTING_AR.md');
+
+  for (const [label, source] of [
+    ['VPS env template', vpsEnv], ['root env example', rootEnv],
+    ['VPS deploy script', deployScript], ['Docker Compose', compose],
+    ['Hostinger steps', hostingerSteps], ['Hostinger README', hostingerReadme],
+    ['VPS README', vpsReadme], ['hosting guide', hosting],
+  ]) {
+    assert.ok(source.includes('PUBLIC_STORE_URL'), `${label} must document PUBLIC_STORE_URL`);
+    assert.ok(source.includes('STORE_BASE_URL'), `${label} must document STORE_BASE_URL`);
+  }
+  assert.ok(compose.includes('PUBLIC_STORE_URL: ${PUBLIC_STORE_URL:-http://localhost:8080}'),
+    'Docker Compose must pass the canonical origin into the API');
+  assert.ok(deployScript.includes('PUBLIC_STORE_URL=https://${DOMAIN}'),
+    'VPS setup must generate the canonical origin');
+  assert.ok(deployScript.includes('for KEY in PUBLIC_STORE_URL STORE_BASE_URL'),
+    'VPS setup must add missing keys without overwriting existing values');
+
+  const ssrBlock = vpsNginx.slice(vpsNginx.indexOf('# Server-rendered'), vpsNginx.indexOf('# Static web app'));
+  assert.ok(ssrBlock.length > 0, 'VPS SSR proxy block is missing');
+  const forwarded = ssrBlock.match(/proxy_set_header X-Forwarded-Proto \$scheme;/g) || [];
+  assert.ok(forwarded.length >= 5, 'every VPS SSR/SEO proxy must forward the HTTPS scheme');
+  assert.ok(!/\blocation \/ \{[^}]*\/store/.test(vpsNginx), 'SPA fallback must not shadow SSR routes');
+  assert.ok(dockerNginx.includes('X-Forwarded-Proto $scheme'), 'Docker SSR proxy must forward the scheme');
+  assert.ok(hosting.includes('sudo systemctl restart mednova'), 'restart after web rebuild is undocumented');
+  assert.ok(vpsReadme.includes('systemctl restart mednova'), 'VPS guide must document the API restart');
+  assert.ok(hostingerSteps.includes('Restart'), 'Hostinger guide must document the app restart');
+});
+
 test('Phase 5.1 keeps SSR browser-global-free and shares the SPA title rule', () => {
   assert.ok(renderer.includes('import { safeMediaUrl }'), 'SSR images must use the shared allowlist');
   assert.ok(renderer.includes('const seoText ='), 'SSR SEO text resolution is missing');

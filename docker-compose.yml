@@ -26,6 +26,9 @@ services:
       DB_SSL: "false"
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      # Canonical origin for SSR/SEO links and payment return URLs.
+      PUBLIC_STORE_URL: ${PUBLIC_STORE_URL:-http://localhost:8080}
+      STORE_BASE_URL: ${STORE_BASE_URL:-http://localhost:8080}
       AUTO_MIGRATE: "true"
       ALLOW_API_MIGRATIONS: "false"
       ENABLE_DEMO_AUTH: ${ENABLE_DEMO_AUTH:-false}

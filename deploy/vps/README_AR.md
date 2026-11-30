@@ -27,9 +27,22 @@
 VITE_API_BASE_URL=/ npm run build
 ```
 
-فالواجهة تكلم نفس النطاق نسبياً، وNginx يمرر `/api` و`/auth` للـ API،
-وكوكيز الجلسة تشتغل. و`CORS_ORIGIN` لازم يكون نطاقك الحقيقي
-(`https://your-domain.com`) — مش `localhost`.
+فالواجهة تكلم نفس النطاق نسبياً، وNginx يمرر `/api` و`/auth` ومسارات
+SSR/SEO (`/store` و`/store/page/*` و`/store/section/*` و`robots.txt`
+و`sitemap.xml`) للـ API، وكوكيز الجلسة تشتغل. و`CORS_ORIGIN` لازم يكون
+نطاقك الحقيقي (`https://your-domain.com`) — مش `localhost`. كمان
+`PUBLIC_STORE_URL` و`STORE_BASE_URL` لازم يكونا نفس الأصل الكنوني بلا
+`/` نهائية؛ السكربت يولّدهما تلقائياً، وللتنصيب القديم يضيفهما إن كانا
+ناقصين دون أن يكتب فوق قيمك.
+
+**بعد كل إعادة بناء للواجهة:** أعد تشغيل الـ API قبل إعادة تحميل Nginx،
+لأن SSR يقرأ أصول `apps/web/dist` مرة واحدة ويخزّنها في الذاكرة:
+
+```bash
+sudo -u mednova bash -c 'cd /opt/mednova && VITE_API_BASE_URL=/ npm run build'
+sudo systemctl restart mednova
+sudo nginx -t && sudo systemctl reload nginx
+```
 
 ## الخطوات (الطريق المختصر بالسكربت)
 
@@ -69,7 +82,8 @@ VITE_API_BASE_URL=/ npm run build
 - [ ] الدخول التجريبي (`ENABLE_DEMO_AUTH=false`) ورمز الاسترداد
       التجريبي مطفآن.
 - [ ] حساب مدير بكلمة مرور قوية عبر `seed-admin.mjs`.
-- [ ] `CORS_ORIGIN` = نطاقك فقط.
+- [ ] `CORS_ORIGIN` = نطاقك فقط، و`PUBLIC_STORE_URL` = `STORE_BASE_URL` = `https://نطاقك` بلا `/` نهائية.
+- [ ] `curl -fsS https://نطاقك/sitemap.xml` يبدأ بنطاقك، و`curl -fsS https://نطاقك/store` يحتوي `<title>` و`hreflang` (دليل على وصول SSR للـ API).
 - [ ] نسخ احتياطي مجدول لقاعدة البيانات (`pg_dump` يومي على الأقل).
 - [ ] `PASSWORD_RESET_DELIVERY_URL` — فعّله لما تجهّز مزوّد إرسال
       (بريد/SMS)، وإلا استرداد كلمة المرور مش هيوصل للمستخدمين.

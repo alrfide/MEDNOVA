@@ -46,10 +46,12 @@
 | JWT_SECRET | سرّك من المرحلة 2 |
 | NODE_ENV | production |
 | CORS_ORIGIN | https://نطاقك (نفس نطاقك بالضبط) |
+| PUBLIC_STORE_URL | https://نطاقك (بدون `/` في النهاية — الأصل الكنوني لـ canonical/OG/sitemap) |
+| STORE_BASE_URL | https://نطاقك (نفس القيمة؛ لروابط عودة الدفع) |
 | AUTO_MIGRATE | true |
 
 ممنوع إضافة ENABLE_DEMO_AUTH أو PASSWORD_RESET_DEBUG_RETURN_TOKEN.
-بعد الحفظ اضغط **Restart** للتطبيق.
+بعد الحفظ اضغط **Restart** للتطبيق. ملف `server.js` يمرّر تلقائياً `/store` و`/store/page/*` و`/store/section/*` و`robots.txt` و`sitemap.xml` إلى الـ API، فلا تضف قاعدة rewrite يدوية. عند كل تحديث لاحق: أعد البناء من المرحلة 5 ثم **Restart** للتطبيق مرة أخرى؛ الـ API يقرأ أصول الواجهة مرة واحدة عند أول طلب SSR، ومن غير إعادة التشغيل قد تظهر روابط حزم قديمة للزواحف.
 
 ## المرحلة 8: تفعيل HTTPS
 hPanel ← Security ← SSL ← ثبّت شهادة **Lifetime SSL** المجانية لنطاقك، وفعّل **Force HTTPS**. بدونه لن يعمل تسجيل الدخول.
@@ -68,7 +70,7 @@ DATABASE_URL=رابط-Neon ADMIN_USERNAME=admin ADMIN_PASSWORD=كلمة-سر-ق�
 ## المرحلة 11: الظهور في بحث Google
 1. ادخل Google Search Console وأضف نطاقك كخاصية (Domain property).
 2. انسخ سجل TXT الذي يعطيك إياه وأضفه من hPanel ← DNS ← Add record.
-3. بعد التحقق اضغط Sitemaps/Request indexing للصفحة الرئيسية.
+3. بعد التحقق أضف `https://نطاقك/sitemap.xml` في Sitemaps، ثم اطلب فهرسة `/store` والصفحات المنشورة. تأكد أن أصل الروابط داخل الخريطة يبدأ بنطاقك وليس `localhost`.
 الفهرسة تأخذ أياماً عادة — هذا طبيعي.
 
 ## لو وقفت في أي مرحلة
