@@ -247,7 +247,7 @@ The product quantity conversion helper uses a single stock base unit. For exampl
 - Stage 60: organizations update API, server pricing rules, and offers (migration 008) with full UI.
 - Stage 61: closing verification on a fresh database — migrations 001–008 from scratch, all 7 live HTTP tests pass, 298 automated tests with 0 failures, production build green. See `docs/COMPLETION_61_FULL_PLATFORM_2026-11-26.md`.
 
-## Delivery phases 1–5 — 2026-11-30
+## Delivery phases 1–6 — 2026-11-30
 
 The historical milestones above remain for traceability. The completed delivery phases are documented separately:
 
@@ -256,5 +256,8 @@ The historical milestones above remain for traceability. The completed delivery 
 - Phase 3 — baseline and CI restoration: `docs/PHASE3_BASELINE_CI_2026-11-29.md`.
 - Phase 4 — discovery and merchandising: `docs/PHASE4_DISCOVERY_MERCHANDISING_2026-11-29.md`.
 - Phase 5 — publishing, SSR and SEO: `docs/PHASE5_PUBLISH_SSR_SEO_2026-11-30.md`.
+- Phase 6 — storefront completion: `docs/PHASE6_STOREFRONT_COMPLETION.md`.
 
 Phase 5 keeps the public storefront anonymous (`/store` never calls `/auth/me`), serves localized SSR metadata with a single canonical origin, limits HTML and `sitemap.xml` to published/compliant sellable content, and adds explicit deployment routing and environment guidance. No Phase 5 migration was needed; the committed seed remains restorable on PostgreSQL 16.
+
+Phase 6 completes the buyer journey in-store: `/auth/register` with immediate buyer sessions, `/store/login` and `/store/register`, guest-cart merge, mandatory sign-in before checkout (server-enforced for buyer/admin), Yemen delivery zones and YER pricing inside checkout, bank-transfer/COD payment options, guest-gated favourites and orders, an add-to-cart notice, and static About/Privacy pages. No Phase 6 migration was needed; the seed is unchanged.

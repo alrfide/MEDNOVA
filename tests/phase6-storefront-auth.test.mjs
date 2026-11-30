@@ -67,3 +67,25 @@ test('Phase 6 payment methods and delivery zones are wired', () => {
   assert.ok(checkout.includes("store_delivery_zones"), 'delivery zones must be queried');
   assert.ok(storeCheckout.includes("zoneCode"), 'delivery zones must be used in checkout');
 });
+
+test('Phase 6.3 storefront organization and static pages are wired', () => {
+  const ui = read('apps/web/src/features/PublicStorefront.tsx');
+
+  // Static About/Privacy routes and footer entry points
+  assert.ok(ui.includes("'about' | 'privacy'"), 'route type must include about and privacy');
+  assert.ok(ui.includes("parts[1] === 'about'"), 'parseRoute must handle /store/about');
+  assert.ok(ui.includes("parts[1] === 'privacy'"), 'parseRoute must handle /store/privacy');
+  assert.ok(ui.includes('onClick={openAbout}'), 'footer must open the About page');
+  assert.ok(ui.includes('onClick={openPrivacy}'), 'footer must open the Privacy page');
+
+  // Guest gating: favourites and My orders are buyer-only
+  assert.ok(ui.includes('{signedIn && <button type="button" className="ps-fav-btn"'), 'favourites must be hidden from guests');
+  assert.ok(ui.includes("{signedIn && <button type=\"button\" className={route.kind === 'account'"), 'My orders must be hidden from guests');
+
+  // Delivery zone selector moved out of the storefront header into checkout
+  assert.ok(!ui.includes('className="ps-zone"'), 'delivery zone selector must not be in the storefront header');
+
+  // Add-to-cart notice in both locales
+  assert.ok(ui.includes('`Added ${productName} to cart.`'), 'English add-to-cart notice must exist');
+  assert.ok(ui.includes('`تمت إضافة ${productName} إلى السلة.`'), 'Arabic add-to-cart notice must exist');
+});
