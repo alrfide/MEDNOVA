@@ -417,7 +417,14 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       const html = String(store.data);
       assert.match(html, /<link rel="canonical"/);
       assert.match(html, /application\/ld\+json/);
+      assert.match(html, /hreflang="en"/);
+      assert.match(html, /<title>MEDNOVA \| التجارة الطبية الذكية<\/title>/);
       assert.doesNotMatch(html, /\/api\/store\/preview\//);
+      const storeEn = await call('/store?lang=en');
+      assert.equal(storeEn.status, 200);
+      const enHtml = String(storeEn.data);
+      assert.match(enHtml, /<title>MEDNOVA \| Home<\/title>/);
+      assert.doesNotMatch(enHtml, /التجارة الطبية الذكية/);
     });
 
     await t.test('bank transfer payment is idempotent and admin-confirmed', async () => {

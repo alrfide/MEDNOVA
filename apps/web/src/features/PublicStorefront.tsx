@@ -79,6 +79,24 @@ function configValue(config: any, locale: string, keys: string[]): any {
   return undefined;
 }
 
+// Public SEO follows the same rule on SSR and in the SPA: localized objects win,
+// then explicit language fields, then a locale-correct page title. A flat Arabic
+// seo.title must not leak into the English document title.
+function pageDocumentTitle(seo: any, page: any, locale: string, fallback: string): string {
+  const data = asObject(seo);
+  const local = locale === 'en' ? 'en' : 'ar';
+  const localizedTitle = data.title && typeof data.title === 'object' ? textOf(data.title, local) : '';
+  const explicitTitle = textOf(local === 'en' ? (data.titleEn ?? data.title_en) : (data.titleAr ?? data.title_ar), local);
+  const englishPageTitle = local === 'en' ? textOf(asObject(page).title_en, 'en') : '';
+  const flatTitle = typeof data.title === 'string' ? data.title : '';
+  return localizedTitle
+    || explicitTitle
+    || (englishPageTitle ? `MEDNOVA | ${englishPageTitle}` : '')
+    || flatTitle
+    || textOf(asObject(page).title, local)
+    || fallback;
+}
+
 function settingsMap(settings: any[]): AnyRecord {
   const out: AnyRecord = {};
   for (const item of Array.isArray(settings) ? settings : []) {
@@ -663,9 +681,9 @@ export default function PublicStorefront() {
 
   useEffect(() => {
     if (!['root', 'page'].includes(route.kind)) return;
-    const seo = asObject(pageData?.page?.seo);
-    document.title = textOf(seo.title, locale) || (locale === 'en' ? storeName : storeName) || 'MEDNOVA';
-    const description = textOf(seo.description, locale);
+    const page = asObject(pageData?.page);
+    document.title = pageDocumentTitle(page.seo, page, locale, storeName || 'MEDNOVA');
+    const description = textOf(asObject(page.seo).description, locale);
     if (description) {
       let meta = document.querySelector('meta[name="description"]');
       if (!meta) { meta = document.createElement('meta'); meta.setAttribute('name', 'description'); document.head.appendChild(meta); }
