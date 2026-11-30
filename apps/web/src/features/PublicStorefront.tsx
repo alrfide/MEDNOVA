@@ -5,6 +5,7 @@ import {categorySlug, findCategoryBySlug, sectionIdentity, sectionName, sectionT
 import {
   BUYER_CART_KEY, GUEST_CART_KEY, clampQuantity, loadGuestCart, saveGuestCart, loadBuyerCart, saveBuyerCart,
   addCartLine, normalizeLine, cartLineKey, updateCartLineByKey, removeCartLineByKey,
+  consumeGuestCartIntoBuyerCart,
 } from '../cart/guestCart.mjs';
 import {isFavorite, loadFavorites, saveFavorites, toggleFavorite} from '../cart/favorites.mjs';
 import {loadRecentlyViewed, rememberViewed, saveRecentlyViewed} from '../cart/recentlyViewed.mjs';
@@ -16,11 +17,13 @@ import type {CompareItem} from '../cart/compare.mjs';
 import StoreCheckout from './StoreCheckout';
 import StoreOrder from './StoreOrder';
 import StoreAccount from './StoreAccount';
+import StoreLogin from './StoreLogin';
+import StoreRegister from './StoreRegister';
 import './publicStorefront.css';
 
 type AnyRecord = Record<string, any>;
 type Route = {
-  kind: 'root' | 'page' | 'preview' | 'section' | 'checkout' | 'order' | 'account' | 'unknown';
+  kind: 'root' | 'page' | 'preview' | 'section' | 'checkout' | 'order' | 'account' | 'login' | 'register' | 'unknown';
   slug?: string;
   token?: string;
   orderNo?: string;
@@ -129,6 +132,8 @@ function parseRoute(): Route {
     return {kind: 'order', orderNo: decodeURIComponent(parts[2]), token: params.get('token') || ''};
   }
   if (parts[1] === 'account') return {kind: 'account'};
+  if (parts[1] === 'login') return {kind: 'login'};
+  if (parts[1] === 'register') return {kind: 'register'};
   return {kind: 'root'};
 }
 
@@ -677,6 +682,8 @@ export default function PublicStorefront() {
     if (route.kind === 'checkout') document.title = `${locale === 'en' ? 'Checkout' : 'إتمام الطلب'} | ${storeName || 'MEDNOVA'}`;
     else if (route.kind === 'order') document.title = `${locale === 'en' ? 'Order' : 'الطلب'} ${route.orderNo || ''} | ${storeName || 'MEDNOVA'}`;
     else if (route.kind === 'account') document.title = `${locale === 'en' ? 'My orders' : 'طلباتي'} | ${storeName || 'MEDNOVA'}`;
+    else if (route.kind === 'login') document.title = `${locale === 'en' ? 'Sign in' : 'تسجيل الدخول'} | ${storeName || 'MEDNOVA'}`;
+    else if (route.kind === 'register') document.title = `${locale === 'en' ? 'Create account' : 'إنشاء حساب'} | ${storeName || 'MEDNOVA'}`;
   }, [route.kind, route.orderNo, locale, storeName]);
 
   useEffect(() => {
@@ -1042,6 +1049,13 @@ export default function PublicStorefront() {
   };
   const openCheckout = () => {
     setCartOpen(false);
+    if (!signedIn) {
+      window.history.pushState({}, '', '/store/login?returnTo=%2Fstore%2Fcheckout');
+      setRoute(parseRoute());
+      setDetailId('');
+      window.scrollTo({top: 0, behavior: 'smooth'});
+      return;
+    }
     window.history.pushState({}, '', '/store/checkout');
     setRoute(parseRoute());
     setDetailId('');
@@ -1058,6 +1072,22 @@ export default function PublicStorefront() {
   };
   const openAccount = () => {
     window.history.pushState({}, '', '/store/account');
+    setRoute(parseRoute());
+    setDetailId('');
+    setCartOpen(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const openLogin = (returnTo?: string) => {
+    const target = returnTo ? `/store/login?returnTo=${encodeURIComponent(returnTo)}` : '/store/login';
+    window.history.pushState({}, '', target);
+    setRoute(parseRoute());
+    setDetailId('');
+    setCartOpen(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const openRegister = (returnTo?: string) => {
+    const target = returnTo ? `/store/register?returnTo=${encodeURIComponent(returnTo)}` : '/store/register';
+    window.history.pushState({}, '', target);
     setRoute(parseRoute());
     setDetailId('');
     setCartOpen(false);
@@ -1497,7 +1527,8 @@ export default function PublicStorefront() {
   // Each category owns a real URL (/store/section/:code) and a full page,
   // instead of only narrowing the home catalog in place.
   const isSection = route.kind === 'section';
-  const isStandalone = route.kind === 'checkout' || route.kind === 'order' || route.kind === 'account';
+  const isStandalone = route.kind === 'checkout' || route.kind === 'order' || route.kind === 'account'
+    || route.kind === 'login' || route.kind === 'register';
   const sectionCategory = isSection ? findCategoryBySlug(storeCategories, route.slug || '') : null;
   const sectionIndex = sectionCategory
     ? storeCategories.findIndex((item: AnyRecord) => String(item.id) === String(sectionCategory.id)) : -1;
@@ -1627,7 +1658,9 @@ export default function PublicStorefront() {
             ? <a className="ps-login ps-dashboard-link" href="/" title={locale === 'en' ? 'Back to your account dashboard' : 'العودة إلى لوحة حسابك'}>
                 <LayoutDashboard size={15}/>{locale === 'en' ? 'Dashboard' : 'لوحة الحساب'}
               </a>
-            : <a className="ps-login" href="/">{locale === 'en' ? 'Sign in' : 'تسجيل الدخول'}</a>}
+            : <button type="button" className="ps-login" onClick={() => openLogin()}>
+                {locale === 'en' ? 'Sign in' : 'تسجيل الدخول'}
+              </button>}
         </div>
       </div>
       <nav className="ps-nav" aria-label={locale === 'en' ? 'Main navigation' : 'التنقل الرئيسي'}>
@@ -1669,13 +1702,43 @@ export default function PublicStorefront() {
 
     <main className="ps-main" id="ps-main">
       {isStandalone && (route.kind === 'checkout'
-        ? <StoreCheckout locale={locale} currency={currency} channelCode={channelCode} cart={cart} signedIn={signedIn}
-            onBack={goHome} onPlaced={finishOrder} onOpenAccount={openAccount}/>
+        ? (signedIn
+            ? <StoreCheckout locale={locale} currency={currency} channelCode={channelCode} cart={cart} signedIn={signedIn}
+                onBack={goHome} onPlaced={finishOrder} onOpenAccount={openAccount}/>
+            : <section className="ps-auth-gate" aria-label={locale === 'en' ? 'Sign in required' : 'تسجيل الدخول مطلوب'}>
+                <h1>{locale === 'en' ? 'Sign in to place your order' : 'سجّل الدخول لإتمام طلبك'}</h1>
+                <p>{locale === 'en' ? 'Create an account or sign in to complete checkout. Your cart is saved.' : 'أنشئ حساباً أو سجّل الدخول لإتمام الطلب. سلتك محفوظة.'}</p>
+                <div className="ps-auth-gate-actions">
+                  <button type="button" className="ps-button" onClick={() => openLogin('/store/checkout')}>{locale === 'en' ? 'Sign in' : 'تسجيل الدخول'}</button>
+                  <button type="button" className="ps-button ps-button-secondary" onClick={() => openRegister('/store/checkout')}>{locale === 'en' ? 'Create account' : 'إنشاء حساب'}</button>
+                </div>
+                <button type="button" className="ps-link" onClick={goHome}>{locale === 'en' ? 'Back to store' : 'العودة للمتجر'}</button>
+              </section>)
         : route.kind === 'order'
           ? <StoreOrder locale={locale} currency={currency} orderNo={route.orderNo || ''} token={route.token || ''}
               onBack={goHome} onOpenAccount={openAccount}/>
-          : <StoreAccount locale={locale} currency={currency} signedIn={signedIn} onBack={goHome}
-              onOpenOrder={openOrder} onReorder={reorderLines}/>)}
+          : route.kind === 'login'
+            ? <StoreLogin locale={locale} onBack={goHome} onSuccess={() => {
+                try { consumeGuestCartIntoBuyerCart(); } catch { /* ignore */ }
+                const params = new URLSearchParams(window.location.search);
+                const returnTo = params.get('returnTo') || '/store';
+                window.history.pushState({}, '', returnTo);
+                setRoute(parseRoute());
+                setCart(loadBuyerCart());
+                window.scrollTo({top: 0, behavior: 'smooth'});
+              }}/>
+            : route.kind === 'register'
+              ? <StoreRegister locale={locale} onBack={goHome} onSuccess={() => {
+                  try { consumeGuestCartIntoBuyerCart(); } catch { /* ignore */ }
+                  const params = new URLSearchParams(window.location.search);
+                  const returnTo = params.get('returnTo') || '/store';
+                  window.history.pushState({}, '', returnTo);
+                  setRoute(parseRoute());
+                  setCart(loadBuyerCart());
+                  window.scrollTo({top: 0, behavior: 'smooth'});
+                }}/>
+              : <StoreAccount locale={locale} currency={currency} signedIn={signedIn} onBack={goHome}
+                  onOpenOrder={openOrder} onReorder={reorderLines}/>)}
       {!isStandalone && <>
       {!isSection && blocks.length > 0 && <div className="ps-blocks">{blocks.map(renderBlock)}</div>}
       {route.kind === 'preview' && pageData?.productId && !detailId && contentModules.length > 0

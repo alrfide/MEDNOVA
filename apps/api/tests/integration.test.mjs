@@ -444,6 +444,30 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       assert.match(String(robots.data), /Disallow: \/store\/checkout/);
     });
 
+    await t.test('store buyer registration creates a buyer session', async () => {
+      const username = `itestreg${suffix.toLowerCase()}`;
+      const result = await call('/auth/register', {
+        method: 'POST',
+        body: { username, password: 'TestPass123!@#', full_name: 'Integration Test Buyer', email: `${username}@test.com`, phone: '770000999' },
+      });
+      assert.equal(result.status, 201, JSON.stringify(result.data));
+      assert.equal(result.data.user.role, 'buyer');
+      assert.equal(result.data.user.status, 'active');
+      assert.ok(result.cookie.includes('mednova_session'), 'registration must set a session cookie');
+      assert.ok(result.cookie.includes('mednova_csrf'), 'registration must set a CSRF cookie');
+      cleanup(() => db.query('DELETE FROM audit_events WHERE actor_id=$1', [result.data.user.id]));
+      cleanup(() => db.query('DELETE FROM auth_sessions WHERE user_id=$1', [result.data.user.id]));
+      cleanup(() => db.query('DELETE FROM app_users WHERE id=$1', [result.data.user.id]));
+    });
+
+    await t.test('store checkout requires authentication', async () => {
+      const result = await call('/api/store/checkout', {
+        method: 'POST',
+        body: { channelCode: 'WEB', zoneCode: 'SANAA_CITY', lines: [], customerName: 'Test', customerPhone: '770000123', city: 'صنعاء', address: 'Test', paymentMethod: 'cash_on_delivery' },
+      });
+      assert.equal(result.status, 401, JSON.stringify(result.data));
+    });
+
     await t.test('bank transfer payment is idempotent and admin-confirmed', async () => {
       const users = await db.query("SELECT id FROM app_users WHERE username='buyer' LIMIT 1");
       const buyerUserId = users.rows[0]?.id || buyer.user.id;
@@ -1046,6 +1070,7 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       const idem = `P42-${suffix}`;
       const placed = await call('/api/store/checkout', {
         method: 'POST',
+        session: buyer,
         idem,
         body: {
           channelCode: 'WEB', zoneCode: 'SANAA_CITY',

@@ -43,7 +43,7 @@ test('stage55 API authenticates from the session cookie only', () => {
 test('stage55 API applies CSRF protection to all mutating cookie-authenticated routes', () => {
   assert.ok(api.includes('app.use(csrfGuard);'));
   assert.doesNotMatch(api, /app\.use\('\/auth',csrfGuard\)/);
-  assert.ok(api.includes("req.path==='/auth/login'||req.path==='/auth/demo-login'"));
+  assert.ok(api.includes("req.path==='/auth/login'||req.path==='/auth/register'||req.path==='/auth/demo-login'"));
   assert.ok(api.includes('CSRF_VALIDATION_FAILED'));
 });
 

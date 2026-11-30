@@ -386,7 +386,7 @@ export function registerCheckoutRoutes({ app, query, withTransaction, auth, allo
     locale: z.enum(['ar', 'en']).optional(),
   }).strict();
 
-  app.post('/api/store/checkout', optionalAuth, guarded(async (req, res) => {
+  app.post('/api/store/checkout', auth, allow('buyer', 'admin'), guarded(async (req, res) => {
     if (limited(`place:${ipOf(req)}`, 12, 10 * 60_000)) return fail(res, 429, 'CHECKOUT_RATE_LIMITED');
     const parsed = checkoutSchema.safeParse(req.body);
     if (!parsed.success) return fail(res, 400, 'INVALID_CHECKOUT');

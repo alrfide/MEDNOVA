@@ -158,7 +158,8 @@ export default function StoreAccount({locale, currency, signedIn, onBack, onOpen
           <span className="ps-account-signin-icon"><User size={28}/></span>
           <h2>{t('لديك حساب مشترٍ؟', 'Have a buyer account?')}</h2>
           <p>{t('سجّل الدخول لعرض كل طلباتك وعناوينك المحفوظة وإعادة الطلب بضغطة واحدة.', 'Sign in to see all orders, saved addresses and reorder in one click.')}</p>
-          <a className="ps-primary" href="/">{t('تسجيل الدخول', 'Sign in')}</a>
+          <a className="ps-primary" href="/store/login">{t('تسجيل الدخول', 'Sign in')}</a>
+          <a className="ps-link" href="/store/register">{t('إنشاء حساب', 'Create account')}</a>
           <small><ShieldCheck size={13}/>{t('جلسة آمنة مرتبطة بمنشأتك', 'Secure session linked to your organisation')}</small>
         </aside>
       </div>
