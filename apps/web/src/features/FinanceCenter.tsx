@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, BookOpen, CalendarDays, CheckCircle2, FileText, Landmark, Layers, Plus, RefreshCw, Scale, Trash2, Undo2, Wallet } from 'lucide-react';
+import { Banknote, BookOpen, Building2, CalendarDays, CheckCircle2, FileText, Landmark, Layers, Plus, RefreshCw, Scale, Trash2, Undo2, Wallet } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
 import { InvoicesWorkspace, ReportsWorkspace } from './IntegratedOperations';
 import { BankingWorkspace, ChequesWorkspace } from './BankingWorkspace';
+import { FixedAssetsWorkspace } from './FixedAssetsWorkspace';
 
 type Notify = (message: string) => void;
 type Row = Record<string, any>;
@@ -209,6 +210,7 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     ['centers', 'مراكز التكلفة', Layers],
     ['banking', 'البنوك والمطابقة', Landmark],
     ['cheques', 'الشيكات', Banknote],
+    ['assets', 'الأصول الثابتة', Building2],
     ['invoices', 'الفواتير والمدفوعات', FileText],
     ['reports', 'التقارير المالية', Landmark],
   ] as const;
@@ -374,6 +376,7 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
 
     {tab === 'banking' && <BankingWorkspace notify={notify}/>}
     {tab === 'cheques' && <ChequesWorkspace notify={notify}/>}
+    {tab === 'assets' && <FixedAssetsWorkspace notify={notify}/>}
     {tab === 'invoices' && <InvoicesWorkspace notify={notify}/>}
     {tab === 'reports' && <ReportsWorkspace notify={notify}/>}
   </section>;

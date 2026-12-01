@@ -176,7 +176,62 @@ transitions allowed by the current state.
   route surface and UI wiring.
 - Root suite: 402 tests (390 passed, 12 skipped, 0 failed); API suite 44 passed.
 
+## Phase F3 — fixed assets and depreciation (migration `042_fixed_assets.sql`)
+
+Additive only; `001`–`041` are untouched.
+
+### Schema
+
+- `fixed_asset_categories`: code, name, asset/accumulated/expense account codes,
+  default useful life (months) and salvage rate. Seeded IT (36), furniture (60),
+  vehicles (60) and medical equipment (84).
+- `fixed_assets`: code, name, category, acquisition date, cost, salvage value,
+  useful life, accumulated depreciation, status and optional cost center.
+- `depreciation_runs` + `depreciation_lines`: one run per fiscal year/month
+  (`UNIQUE(fiscal_year, period_month)`) and one line per asset per run.
+- `asset_disposals`: one disposal per asset with proceeds, net book value,
+  gain/loss and the posted journal.
+- Accounts `4300` other income and `5400` loss on disposal complement the
+  `1300`/`1250`/`5300` accounts seeded in migration 041.
+
+### Journals
+
+| Event | Debit | Credit |
+| --- | --- | --- |
+| Acquisition | `1300` cost | `1010`/`1000` cost |
+| Monthly depreciation | `5300` total | `1250` total |
+| Disposal with gain | `1250` accumulated + `1010` proceeds | `1300` cost + `4300` gain |
+| Disposal with loss | `1250` accumulated + `1010` proceeds + `5400` loss | `1300` cost |
+
+Depreciation is straight-line: `(cost − salvage) ÷ useful life months`, capped at
+the remaining depreciable amount, so an asset never drops below salvage value.
+A run can be saved as a draft and posted later; posting updates each asset's
+accumulated depreciation in the same transaction as the journal.
+
+### API (`apps/api/src/fixedAssetsRoutes.mjs`)
+
+`/api/db/finance/asset-categories`, `/fixed-assets`, `/fixed-assets/:id`,
+`/fixed-assets/:id/dispose`, `/depreciation/preview`,
+`/depreciation/runs` and `/depreciation/runs/:id/post` (admin/accountant only).
+
+### UI
+
+`FixedAssetsWorkspace` adds the «الأصول الثابتة» tab: categories, asset register
+with net book value and monthly depreciation, disposal prompt, depreciation
+preview for a chosen month, draft/post runs.
+
+### Verification
+
+- Live `apps/api/tests/fixed-assets.test.mjs`: capitalize 3600 over 36 months →
+  preview 100 → posted run updates accumulated to 100 and NBV to 3500 →
+  duplicate run refused → disposal at 3400 posts the loss journal and flips the
+  status → double disposal refused; every row is removed afterwards.
+- `tests/fixed-assets-stage84.test.mjs` asserts migration, journal math (gain,
+  loss, fully depreciated scrap) and route/UI wiring.
+- API tests now run with `--test-concurrency=1` because they share one database
+  and one period lock.
+
 ## Deferred to later financial phases
 
-Fixed assets and depreciation, budgets, payroll, VAT/tax reports, automatic
-closing entries and year-end profit transfer.
+Budgets, payroll, VAT/tax reports, automatic closing entries and year-end profit
+transfer.

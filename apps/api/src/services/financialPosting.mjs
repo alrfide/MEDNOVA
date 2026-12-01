@@ -174,6 +174,64 @@ const CHEQUE_RULES = {
 };
 
 /**
+ * Fixed-asset acquisition: capitalize the cost and credit the paying account
+ * (cash or bank).
+ */
+export const assetAcquisitionJournal = x => {
+  const cost = round(x.cost || 0);
+  if (!positive(cost)) throw new Error('ASSET_COST_INVALID');
+  return buildJournal({
+    sourceType: 'fixed_asset', sourceId: x.assetId,
+    date: x.date,
+    description: `شراء أصل ثابت ${x.code || x.assetId}`,
+    lines: [
+      { accountCode: x.assetAccountCode || '1300', debit: cost, memo: 'تكلفة الأصل' },
+      { accountCode: x.paymentAccountCode || '1010', credit: cost, memo: 'سداد ثمن الأصل' },
+    ],
+  });
+};
+
+/** Monthly depreciation: expense the period amount against accumulated depreciation. */
+export const depreciationJournal = x => {
+  const total = round(x.total || 0);
+  if (!positive(total)) return null;
+  return buildJournal({
+    sourceType: 'depreciation', sourceId: x.runId,
+    date: x.date,
+    description: `إهلاك ${String(x.month).padStart(2, '0')}/${x.year}`,
+    lines: [
+      { accountCode: x.expenseAccountCode || '5300', debit: total, memo: 'مصروف إهلاك' },
+      { accountCode: x.accumulatedAccountCode || '1250', credit: total, memo: 'مجمع الإهلاك' },
+    ],
+  });
+};
+
+/**
+ * Disposal: remove cost and accumulated depreciation, record proceeds and the
+ * gain (4300) or loss (5400) on the difference. Zero lines are omitted.
+ */
+export const assetDisposalJournal = x => {
+  const cost = round(x.cost || 0);
+  const accumulated = round(x.accumulated || 0);
+  const proceeds = round(x.proceeds || 0);
+  if (!positive(cost)) throw new Error('ASSET_COST_INVALID');
+  const netBookValue = round(cost - accumulated);
+  const gain = round(proceeds - netBookValue);
+  const lines = [];
+  if (positive(accumulated)) lines.push({ accountCode: x.accumulatedAccountCode || '1250', debit: accumulated, memo: 'إلغاء مجمع الإهلاك' });
+  if (positive(proceeds)) lines.push({ accountCode: x.paymentAccountCode || '1010', debit: proceeds, memo: 'متحصلات البيع' });
+  if (gain > 0) lines.push({ accountCode: x.gainAccountCode || '4300', credit: gain, memo: 'ربح بيع أصل' });
+  if (gain < 0) lines.push({ accountCode: x.lossAccountCode || '5400', debit: -gain, memo: 'خسارة بيع أصل' });
+  lines.push({ accountCode: x.assetAccountCode || '1300', credit: cost, memo: 'استبعاد الأصل' });
+  return buildJournal({
+    sourceType: 'asset_disposal', sourceId: x.disposalId,
+    date: x.date,
+    description: `بيع/استبعاد أصل ${x.code || x.disposalId}`,
+    lines,
+  });
+};
+
+/**
  * Cheque lifecycle journal. Each stage has its own source type so the
  * (source_type, source_id) guard keeps one entry per stage:
  *  - received: in hand debit 1050 / credit 1100; clearing moves 1050 to bank;

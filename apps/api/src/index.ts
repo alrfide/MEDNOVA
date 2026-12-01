@@ -30,6 +30,7 @@ import { registerCommerceRoutes } from './commerceRoutes.mjs';
 import { registerSeoRoutes } from './seoRoutes.mjs';
 import { registerFinancialCoreRoutes } from './financialCoreRoutes.mjs';
 import { registerBankingRoutes } from './bankingRoutes.mjs';
+import { registerFixedAssetRoutes } from './fixedAssetsRoutes.mjs';
 import { registerProductEnrichmentRoutes } from './productEnrichmentRoutes.mjs';
 import { registerComplianceRoutes } from './complianceRoutes.mjs';
 import { registerProductContentRoutes } from './productContentRoutes.mjs';
@@ -513,6 +514,7 @@ app.post('/api/db/migrate',auth,allow('admin'),async(_req,res)=>{if(!pool)return
 registerPhase1Routes({app,auth,allow,query,withTransaction});
 registerFinancialCoreRoutes({app,auth,allow,query,withTransaction});
 registerBankingRoutes({app,auth,allow,query,withTransaction});
+registerFixedAssetRoutes({app,auth,allow,query,withTransaction});
 registerQuoteRoutes({app,auth,allow,query,withTransaction});
 registerAdminControlPlaneRoutes({app,auth,allow,query,withTransaction});
 registerStorefrontRoutes({app,query});
