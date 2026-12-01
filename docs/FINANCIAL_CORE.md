@@ -231,7 +231,27 @@ preview for a chosen month, draft/post runs.
 - API tests now run with `--test-concurrency=1` because they share one database
   and one period lock.
 
+## Phase F4 — budgets (migration `043_budgets.sql`)
+
+Additive only.
+
+- `budgets`: fiscal year, name, status (`draft`/`approved`), notes and approval
+  metadata; one name per fiscal year.
+- `budget_lines`: account code, optional cost center, optional month and amount.
+  A partial unique index keeps one line per account/center/month combination.
+- Creating a budget validates every account code exists. Drafts can be deleted;
+  approved budgets cannot be deleted or approved twice.
+- Variance endpoint compares the planned annual amount against actual movement
+  inside the fiscal year from posted (and reversed) journals, using the
+  account's natural balance direction. Unbudgeted accounts with actual movement
+  are included so overspend stays visible.
+- UI: «الميزانيات» tab with a multi-line budget form, approve/delete actions and
+  a variance table (planned, actual, difference, percentage).
+
+Verification: live `apps/api/tests/budgets.test.mjs` creates a posted journal,
+builds a budget, approves it, refuses double approval and deletion, checks the
+variance numbers against the journal, and removes every row afterwards.
+
 ## Deferred to later financial phases
 
-Budgets, payroll, VAT/tax reports, automatic closing entries and year-end profit
-transfer.
+Payroll, VAT/tax reports, automatic closing entries and year-end profit transfer.
