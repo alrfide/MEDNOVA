@@ -281,6 +281,76 @@ periods close, refuses a second close, reopens with a reversal, confirms the
 year and periods are open again and re-closes with a fresh row; all rows are
 removed afterwards.
 
-## Deferred to later financial phases
+## Phase F6 — payroll (migration `045_payroll.sql`)
 
-Payroll and VAT/tax reports.
+Additive only.
+
+- `payroll_employees`: name, optional user link, job title, department, basic
+  salary, social-insurance and income-tax flags, active state. Employees with a
+  payroll history are deactivated instead of deleted.
+- `payroll_runs`: one run per month (`period_month` unique), status
+  (`draft`/`approved`/`paid`), totals (gross, social insurance, income tax,
+  other deductions, net) and the approval/payment journal ids.
+- `payroll_run_lines`: per-employee snapshot of basic salary, allowances,
+  overtime, social insurance, income tax, other deductions and net.
+- Approval posts one balanced journal: debit `5200` gross, credit `2150` net,
+  `2160` social insurance, `2210` income tax and `2170` other deductions. A zero
+  net pay simply omits the `2150` line instead of posting a zero row.
+- Payment debits `2150` (net payable) and credits bank `1010` or cash `1000`.
+- Approved runs cannot be edited or deleted; drafts can be removed. Each stage
+  uses its own source type, so repeated approval/payment calls are rejected.
+- UI: «الرواتب» tab with employee register, monthly run builder, approve and
+  pay actions and a line breakdown.
+
+Verification: live `apps/api/tests/payroll.test.mjs` creates an employee and a
+run, asserts approval journal lines, refuses double approval and draft deletion
+after approval, posts the payment journal, deletes a fresh draft and cleans up.
+
+## Phase F7 — VAT and tax returns (migration `046_tax_reports.sql`)
+
+Additive only.
+
+- Reuses `tax_codes` from `040` (`VAT0` = 0%, `VAT5` = 5% → `2200`).
+- `GET /tax/summary?from&to` computes output VAT from credit movement on `2200`
+  and input VAT from debit movement on `1205`, from posted and reversed journals
+  only and excluding `voucher_type='closing'`.
+- `tax_returns`: tax code, period start/end, output/input/net amounts, status
+  (`draft`/`filed`/`paid`), filing and payment metadata. A unique index
+  (`uq_tax_return_period`) keeps one return per code and period.
+- Workflow is draft → filed → paid. Filed returns are immutable except for
+  payment; drafts can be deleted; payment debits `2200` and credits bank `1010`
+  or cash `1000`.
+- UI: «الضرائب» tab with period summary, return creation from the computed
+  summary, filing and payment actions.
+
+Verification: live `apps/api/tests/tax-returns.test.mjs` posts a journal, checks
+the summary, creates and files a return, refuses re-filing and deletion, pays
+it, refuses double payment and cleans up.
+
+## Phase F8 — closing reports (no new migration)
+
+Read-only reporting on top of the existing journals.
+
+- `GET /reports/trial-balance?fiscalYearId`: per-account opening, debit, credit
+  and closing balances for the fiscal year, including closing vouchers by
+  default, plus debit/credit totals and a `balanced` flag.
+- `GET /reports/income-statement?fiscalYearId`: revenue and expense movement in
+  natural direction with net profit, excluding `voucher_type='closing'` so the
+  transfer to retained earnings is not double counted.
+- `GET /reports/balance-sheet?fiscalYearId`: assets, liabilities and equity as
+  of the year end including the current-period profit, with a `balanced` flag.
+- `GET /reports/closing-summary?fiscalYearId`: combines the statement, the
+  trial-balance balance flag, retained earnings and the active closing row.
+- UI: «تقارير الإقفال» tab with a year selector and the four reports.
+
+Verification: live `apps/api/tests/closing-reports.test.mjs` posts a known
+journal inside a fresh fiscal year and asserts the movement (not absolute
+totals, because the local book is cumulative), then removes its rows.
+
+## Verification status
+
+- Root `npm test`: 414 tests, 402 passed, 12 skipped, 0 failed.
+- `apps/api` suite: 50 tests, 50 passed, 0 failed (serial execution).
+- Migrations `045_payroll` and `046_tax_reports` applied locally.
+- Web and API builds succeed; `045`/`046` are registered in
+  `apps/api/src/db/migrate.ts` in append-only order.
