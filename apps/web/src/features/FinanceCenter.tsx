@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, BookOpen, Building2, CalendarDays, CheckCircle2, FileText, Landmark, Layers, Lock, PieChart, Plus, RefreshCw, Scale, Trash2, Undo2, Wallet } from 'lucide-react';
+import { Banknote, BookOpen, Building2, CalendarDays, CheckCircle2, FileText, Landmark, Layers, Lock, PieChart, Plus, Receipt, RefreshCw, Repeat, Scale, Trash2, Undo2, Wallet } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
 import { InvoicesWorkspace, ReportsWorkspace } from './IntegratedOperations';
 import { BankingWorkspace, ChequesWorkspace } from './BankingWorkspace';
@@ -9,6 +9,7 @@ import { FiscalClosingWorkspace } from './FiscalClosingWorkspace';
 import { PayrollWorkspace } from './PayrollWorkspace';
 import { TaxWorkspace } from './TaxWorkspace';
 import { ClosingReportsWorkspace } from './ClosingReportsWorkspace';
+import { CashVouchersWorkspace, RecurringJournalsWorkspace } from './CashVouchersWorkspace';
 
 type Notify = (message: string) => void;
 type Row = Record<string, any>;
@@ -210,6 +211,8 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     ['overview', 'نظرة عامة', Wallet],
     ['accounts', 'دليل الحسابات', BookOpen],
     ['journals', 'القيود اليومية', Scale],
+    ['vouchers', 'أذون القبض والصرف', Receipt],
+    ['recurring', 'القيود المتكررة', Repeat],
     ['periods', 'الفترات المحاسبية', CalendarDays],
     ['opening', 'الأرصدة الافتتاحية', Layers],
     ['centers', 'مراكز التكلفة', Layers],
@@ -392,7 +395,10 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     {tab === 'tax' && <TaxWorkspace notify={notify}/>}
     {tab === 'closing' && <FiscalClosingWorkspace notify={notify}/>}
     {tab === 'closing-reports' && <ClosingReportsWorkspace notify={notify}/>}
+    {tab === 'vouchers' && <CashVouchersWorkspace notify={notify}/>}
+    {tab === 'recurring' && <RecurringJournalsWorkspace notify={notify}/>}
     {tab === 'invoices' && <InvoicesWorkspace notify={notify}/>}
+
     {tab === 'reports' && <ReportsWorkspace notify={notify}/>}
   </section>;
 }

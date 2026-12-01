@@ -347,10 +347,44 @@ Verification: live `apps/api/tests/closing-reports.test.mjs` posts a known
 journal inside a fresh fiscal year and asserts the movement (not absolute
 totals, because the local book is cumulative), then removes its rows.
 
+## Phase F9 — cash vouchers and recurring journals (migration `047_cash_vouchers.sql`)
+
+Standalone receipt/payment vouchers and date-driven recurring templates.
+
+- `cash_vouchers` (kind `receipt|payment`, status `draft|posted|cancelled`,
+  `payment_account`, party, `total`, `journal_entry_id`, `reversal_entry_id`)
+  with `cash_voucher_lines` (account, description, amount, sort order).
+- `POST /cash-vouchers` stores a draft with a sequenced number
+  (`RV-YYYYMM-0001` / `PV-YYYYMM-0001`); `PATCH`/`DELETE` work on drafts only.
+- `POST /cash-vouchers/:id/post` builds one balanced journal through
+  `buildJournal` + `postJournal` (`source_type='cash_voucher'`): receipt debits
+  the payment account and credits the lines, payment is the mirror image.
+  Lines may not reuse the payment account, and the journal is idempotent per
+  voucher.
+- `POST /cash-vouchers/:id/cancel` reverses a posted journal through
+  `reverseJournal` and keeps the reason, actor and reversal link.
+- `recurring_journals` stores name, description, frequency
+  (`monthly|quarterly|yearly`), start/end dates, next run date and balanced
+  lines. Each run posts an independent journal (`source_type='recurring_journal'`,
+  uuid source id) and advances `next_run_date`, ending the template when the
+  next date passes `end_date`.
+- `POST /recurring-journals/run-due` catches up every active template up to
+  `asOf`, one posted period per transaction, bounded by 60 periods per template
+  so a stale template cannot flood the ledger.
+- UI: «أذون القبض والصرف» and «القيود المتكررة» tabs with draft → post → cancel
+  flows and a due-run button.
+
+Verification: live `apps/api/tests/cash-vouchers.test.mjs` asserts the posted
+journal lines for receipt and payment, the mirrored reversal lines on
+cancellation, the guards (double post/cancel, posted delete), and recurring run,
+catch-up and pause behaviour; it removes the vouchers, templates and journals it
+creates.
+
 ## Verification status
 
-- Root `npm test`: 414 tests, 402 passed, 12 skipped, 0 failed.
-- `apps/api` suite: 50 tests, 50 passed, 0 failed (serial execution).
-- Migrations `045_payroll` and `046_tax_reports` applied locally.
-- Web and API builds succeed; `045`/`046` are registered in
+- Root `npm test`: 416 tests, 404 passed, 12 skipped, 0 failed.
+- `apps/api` suite: 51 tests, 51 passed, 0 failed (serial execution).
+- Migrations `045_payroll`, `046_tax_reports` and `047_cash_vouchers` applied
+  locally.
+- Web and API builds succeed; `045`–`047` are registered in
   `apps/api/src/db/migrate.ts` in append-only order.
