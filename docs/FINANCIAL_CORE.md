@@ -252,6 +252,35 @@ Verification: live `apps/api/tests/budgets.test.mjs` creates a posted journal,
 builds a budget, approves it, refuses double approval and deletion, checks the
 variance numbers against the journal, and removes every row afterwards.
 
+## Phase F5 — year-end closing (migration `044_fiscal_closing.sql`)
+
+Additive only.
+
+- `fiscal_year_closings` records each close with revenue total, expense total,
+  net profit, the closing journal, who closed it and when. A partial unique
+  index (`WHERE reversed_at IS NULL`) allows one active closing per year while
+  keeping reopened history.
+- `GET /fiscal-years/:id/closing` previews the year: revenue and expense
+  balances (natural direction), totals, net profit, draft-entry count and the
+  active closing.
+- `POST /fiscal-years/:id/close-year` refuses draft entries, posts a `closing`
+  voucher that zeroes every revenue/expense account and moves the net to
+  retained earnings `3100`, closes all periods of the year and marks the year
+  closed.
+- `POST /fiscal-years/:id/reopen-year` (admin only) refuses when a later year is
+  closed, reopens the periods, reverses the closing entry with a reason and
+  marks the closing row reversed. The year can then be closed again with a new
+  row and a new journal, because the closing source id is the closing row id.
+- UI: «الإقفال السنوي» tab with year selector, balances, totals, draft warning,
+  close confirmation and a reason-based reopen.
+
+Verification: live `apps/api/tests/fiscal-closing.test.mjs` creates a test
+fiscal year, posts revenue/expense journals, checks the preview, asserts the
+closing journal lines (`4000:1000/0`, `5000:0/300`, `3100:0/700`), verifies all
+periods close, refuses a second close, reopens with a reversal, confirms the
+year and periods are open again and re-closes with a fresh row; all rows are
+removed afterwards.
+
 ## Deferred to later financial phases
 
-Payroll, VAT/tax reports, automatic closing entries and year-end profit transfer.
+Payroll and VAT/tax reports.
