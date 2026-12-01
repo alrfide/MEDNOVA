@@ -4,7 +4,7 @@ import { buildTrialBalance, buildProfitAndLoss, buildBalanceSheet, buildCashFlow
 
 test('stage36 trial balance aggregates accounts and detects balanced totals',()=>{
  const report=buildTrialBalance([{account_code:'1000',account_name:'Cash',debit:'100',credit:'0'},{account_code:'1000',account_name:'Cash',debit:'0',credit:'20'},{account_code:'2000',account_name:'Payables',debit:'0',credit:'80'}]);
- assert.equal(report.items.length,2); assert.equal(report.total_debit,100); assert.equal(report.total_credit,100); assert.equal(report.balanced,true); assert.equal(report.items[0].net_debit,80);
+ assert.equal(report.items.length,2); assert.equal(report.total_debit,80); assert.equal(report.total_credit,80); assert.equal(report.items[0].debit_turnover,100); assert.equal(report.items[0].credit_turnover,20); assert.equal(report.balanced,true); assert.equal(report.items[0].net_debit,80);
 });
 test('stage36 profit and loss calculates revenue less expenses',()=>{
  assert.deepEqual(buildProfitAndLoss([{account_type:'revenue',credit:1000,debit:0},{account_type:'expense',debit:250,credit:0},{account_type:'expense',debit:50,credit:0}]),{revenue:1000,expenses:300,net_profit:700});

@@ -30,6 +30,8 @@
 - Inventory reconciliation compares current stock quantity × batch unit cost with the posted balance of GL account 1200. Null batch costs contribute zero and should be corrected before relying on the report.
 - Cash flow is a direct summary of posted debit/credit movement in cash and bank accounts 1000/1010; it is not yet classified into operating/investing/financing activities.
 - Reports rely on journals being posted by upstream workflows. They do not fabricate missing journal entries.
+- Trial balance and balance sheet are as-of reports: they include posted account balances from the beginning of the ledger through the selected date. Trial-balance debit/credit columns show net account balances, with debit/credit turnover available separately.
+- The financial-reporting screen displays summary totals and aging buckets, and passes the selected customer/supplier aging type to the API.
 
 ## Verification
 - `npm test`: 194 passed, 0 failed.

@@ -17,7 +17,6 @@ const ui = read('apps/web/src/features/PublicStorefront.tsx');
 const css = read('apps/web/src/features/publicStorefront.css');
 const docs = read('docs/PHASE4_DISCOVERY_MERCHANDISING_2026-11-29.md');
 const vite = read('apps/web/vite.config.ts');
-const migrations = read('apps/api/src/db/migrate.ts');
 
 test('Phase 4.4 generator emits multiple local views without changing seed data', () => {
   assert.ok(generator.includes("const VIEWS = ["), 'view list is missing');
@@ -26,9 +25,9 @@ test('Phase 4.4 generator emits multiple local views without changing seed data'
   assert.ok(generator.includes("suffix: '-package', kind: 'package'"), 'package view is missing');
   assert.ok(generator.includes('main_image IS DISTINCT FROM $1'), 'regeneration must not rewrite identical DB values');
   assert.ok(generator.includes('${p.sku}${view.suffix}.svg'), 'files must stay keyed by SKU');
-  assert.ok(!migrations.includes('039_'), 'Phase 4.4 must stay schema-free');
-  assert.equal(readdirSync(path.join(root, 'apps/api/migrations')).filter((file) => /^039_/.test(file)).length, 0,
-    'no new migration may be added for this phase');
+  // Later phases may add their own migrations; Phase 4.4 itself must not add one.
+  assert.ok(!readdirSync(path.join(root, 'apps/api/migrations')).some((file) => /gallery|media/i.test(file)),
+    'Phase 4.4 must not add a schema migration');
 });
 
 test('Phase 4.4 exposes a sanitized gallery only on the gated detail read', () => {

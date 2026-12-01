@@ -42,7 +42,9 @@ const migrations=[
   {version:'035_storefront_merchandising',file:path.resolve(here,'../../migrations/035_storefront_merchandising.sql')},
   {version:'036_store_support_center',file:path.resolve(here,'../../migrations/036_store_support_center.sql')},
   {version:'037_storefront_rls_hardening',file:path.resolve(here,'../../migrations/037_storefront_rls_hardening.sql')},
-  {version:'038_store_order_pack_selection',file:path.resolve(here,'../../migrations/038_store_order_pack_selection.sql')}
+  {version:'038_store_order_pack_selection',file:path.resolve(here,'../../migrations/038_store_order_pack_selection.sql')},
+  {version:'039_user_permissions',file:path.resolve(here,'../../migrations/039_user_permissions.sql')},
+  {version:'040_financial_core',file:path.resolve(here,'../../migrations/040_financial_core.sql')}
 ];
 export async function migrate(){
  if(!pool) throw new Error('DATABASE_NOT_CONFIGURED');

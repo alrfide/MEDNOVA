@@ -5,3 +5,7 @@ export function customerPaymentJournal(...args: any[]): any;
 export function supplierInvoiceJournal(...args: any[]): any;
 export function supplierPaymentJournal(...args: any[]): any;
 export function salesInvoiceJournal(...args: any[]): any;
+export function purchaseReturnJournal(...args: any[]): any;
+export function salesReturnJournal(...args: any[]): any;
+export function salesReturnCostJournal(...args: any[]): any;
+export function paymentJournalForInvoice(...args: any[]): any;

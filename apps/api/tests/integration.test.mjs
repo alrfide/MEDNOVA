@@ -170,6 +170,67 @@ test('MEDNOVA integration: public storefront, safety and control plane', async (
       cleanup(() => db.query("DELETE FROM audit_events WHERE metadata->>'switchId'=$1", [started2.data.switchId]));
     });
 
+    await t.test('per-user workspace permissions are admin-managed, audited and reversible', async () => {
+      await db.query('DELETE FROM user_permissions WHERE user_id=$1', [buyer.user.id]);
+      cleanup(() => db.query('DELETE FROM user_permissions WHERE user_id=$1', [buyer.user.id]));
+      cleanup(() => db.query("DELETE FROM audit_events WHERE action='user_permissions_updated' AND entity_id=$1", [buyer.user.id]));
+
+      const keys = await call('/api/admin/permission-keys', { session: admin });
+      assert.equal(keys.status, 200, JSON.stringify(keys.data));
+      assert.ok(keys.data.items.includes('الكتالوج'), 'buyer catalog page must be a valid permission key');
+      assert.ok(keys.data.items.includes('المستخدمون والصلاحيات'), 'admin users page must be a valid permission key');
+      assert.deepEqual(keys.data.roleDefaults.buyer, ['الرئيسية', 'الكتالوج', 'عروض الأسعار', 'طلباتي', 'الفواتير', 'حساب المنشأة', 'المفضلة', 'الإعدادات']);
+
+      const initial = await call(`/api/admin/users/${buyer.user.id}/permissions`, { session: admin });
+      assert.equal(initial.status, 200, JSON.stringify(initial.data));
+      assert.equal(initial.data.usingRoleDefaults, true);
+      assert.deepEqual(initial.data.permissions, keys.data.roleDefaults.buyer);
+
+      const forbidden = await call(`/api/admin/users/${buyer.user.id}/permissions`, { session: buyer });
+      assert.equal(forbidden.status, 403, 'only administrators may read another user permission set');
+
+      const invalid = await call(`/api/admin/users/${buyer.user.id}/permissions`, {
+        method: 'PUT', session: admin, body: { permissions: ['صفحة غير موجودة'] },
+      });
+      assert.equal(invalid.status, 400);
+      assert.equal(invalid.data.error, 'UNKNOWN_PERMISSION_KEYS');
+
+      const custom = ['الكتالوج', 'طلباتي', 'الفواتير'];
+      const saved = await call(`/api/admin/users/${buyer.user.id}/permissions`, {
+        method: 'PUT', session: admin, body: { permissions: [...custom, custom[0]] },
+      });
+      assert.equal(saved.status, 200, JSON.stringify(saved.data));
+      assert.deepEqual(saved.data.permissions, custom, 'duplicate keys must be removed');
+      assert.equal(saved.data.usingRoleDefaults, false);
+
+      const me = await call('/auth/me', { session: buyer });
+      assert.equal(me.status, 200, JSON.stringify(me.data));
+      assert.deepEqual([...me.data.permissions].sort(), [...custom].sort(), '/auth/me must return the explicit allow-list');
+
+      const relogin = await call('/auth/login', { method: 'POST', body: { username: 'buyer', password: 'Buyer@Mednova2026' } });
+      assert.equal(relogin.status, 200, JSON.stringify(relogin.data));
+      assert.deepEqual([...relogin.data.permissions].sort(), [...custom].sort(), 'login must apply the explicit allow-list immediately');
+      await call('/auth/logout', { method: 'POST', session: { cookie: relogin.cookie, csrf: relogin.csrf } });
+
+      const audit = (await db.query(
+        "SELECT metadata FROM audit_events WHERE action='user_permissions_updated' AND entity_id=$1 ORDER BY created_at DESC LIMIT 1",
+        [buyer.user.id],
+      )).rows[0];
+      assert.ok(audit, 'permission updates must be audited');
+      assert.deepEqual(audit.metadata.permissions, custom);
+
+      const reset = await call(`/api/admin/users/${buyer.user.id}/permissions`, {
+        method: 'PUT', session: admin, body: { permissions: [] },
+      });
+      assert.equal(reset.status, 200, JSON.stringify(reset.data));
+      assert.equal(reset.data.usingRoleDefaults, true);
+      assert.deepEqual(reset.data.permissions, keys.data.roleDefaults.buyer);
+
+      const meAfterReset = await call('/auth/me', { session: buyer });
+      assert.equal(meAfterReset.status, 200, JSON.stringify(meAfterReset.data));
+      assert.deepEqual(meAfterReset.data.permissions, keys.data.roleDefaults.buyer, 'an empty allow-list must restore role defaults');
+    });
+
     await t.test('published-only pages, preview token hashing, revocation and expiry', async () => {
       const slug = `test-page-${suffix.toLowerCase()}`;
       const created = await call('/api/admin/pages', {

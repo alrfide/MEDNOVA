@@ -190,15 +190,20 @@ const REPORTS: [string, string, string][] = [
 export function ReportsWorkspace({ notify }: { notify: Notify }) {
   const [report, setReport] = useState(REPORTS[0][0]);
   const [from, setFrom] = useState(''); const [to, setTo] = useState('');
+  const [agingType, setAgingType] = useState<'sales' | 'purchase'>('sales');
   const [data, setData] = useState<any>(null); const [loading, setLoading] = useState(false); const [failed, setFailed] = useState(false);
   const load = async () => {
     setLoading(true); setFailed(false);
-    const q = new URLSearchParams(); if (from) q.set('from', from); if (to) q.set('to', to);
+    const q = new URLSearchParams();
+    const asOfReport = report === 'trial-balance' || report === 'balance-sheet';
+    if (report === 'aging') q.set('type', agingType);
+    if (!asOfReport && from) q.set('from', from);
+    if (to) q.set('to', to);
     try { setData(await apiRequest(`/api/db/reports/${report}?${q.toString()}`)); }
     catch (e: any) { setFailed(true); notify('تعذر تحميل التقرير: ' + e.message); }
     finally { setLoading(false); }
   };
-  useEffect(() => { void load(); }, [report]);
+  useEffect(() => { void load(); }, [report, agingType]);
   const table = useMemo(() => {
     if (!data) return [];
     if (Array.isArray(data)) return data;
@@ -208,19 +213,43 @@ export function ReportsWorkspace({ notify }: { notify: Notify }) {
     return Array.isArray(first) ? first : [];
   }, [data]);
   const columns = table.length ? Object.keys(table[0]).filter((k) => typeof table[0][k] !== 'object') : [];
+  const summaryLabels: Record<string, string> = {
+    total_debit: 'إجمالي الأرصدة المدينة', total_credit: 'إجمالي الأرصدة الدائنة',
+    total_debit_turnover: 'حركة مدين', total_credit_turnover: 'حركة دائن', balanced: 'حالة التوازن',
+    revenue: 'الإيرادات', expenses: 'المصروفات', net_profit: 'صافي الربح',
+    assets: 'الأصول', liabilities: 'الخصوم', equity: 'حقوق الملكية',
+    current_period_profit: 'صافي ربح الفترة', liabilities_and_equity: 'الخصوم وحقوق الملكية',
+    inflow: 'المقبوضات النقدية', outflow: 'المدفوعات النقدية', net: 'صافي التدفق النقدي',
+    total: 'الإجمالي', inventory_value: 'قيمة المخزون', general_ledger_inventory: 'رصيد المخزون بالدفتر',
+    difference: 'فرق المطابقة', reconciled: 'حالة المطابقة', as_of: 'كما في',
+  };
+  const summary = data && !Array.isArray(data)
+    ? Object.entries(data).filter(([key, value]) => key !== 'items' && key !== 'rows' && key !== 'buckets' && typeof value !== 'object' && value !== null)
+    : [];
+  const buckets = data?.buckets && typeof data.buckets === 'object' ? Object.entries(data.buckets) : [];
+  const bucketLabels: Record<string, string> = {
+    current: 'غير مستحق', days_1_30: '1–30 يوماً', days_31_60: '31–60 يوماً',
+    days_61_90: '61–90 يوماً', over_90: 'أكثر من 90 يوماً',
+  };
+  const displayValue = (key: string, value: any) => typeof value === 'boolean'
+    ? (value ? 'نعم' : 'لا')
+    : typeof value === 'number' ? value.toLocaleString('ar-YE', { maximumFractionDigits: 2 }) : String(value ?? '—');
   return <Shell title="التقارير المالية" description="تقارير محاسبية فعلية من قاعدة البيانات — اختر التقرير والفترة." badge="متصل بالخادم" onRefresh={() => void load()}>
     <div className="inventory-form purchase-form">
       <label>التقرير<select value={report} onChange={(e) => setReport(e.target.value)}>{REPORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-      <label>من<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-      <label>إلى<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+      {report === 'aging' && <label>نوع الذمم<select value={agingType} onChange={(e) => setAgingType(e.target.value as 'sales' | 'purchase')}><option value="sales">ذمم العملاء</option><option value="purchase">ذمم الموردين</option></select></label>}
+      {report !== 'trial-balance' && report !== 'balance-sheet' && <label>من<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>}
+      <label>{report === 'trial-balance' || report === 'balance-sheet' ? 'كما في' : 'إلى'}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
       <button className="primary" disabled={loading} onClick={() => void load()}><Activity size={14} /> تشغيل التقرير</button>
     </div>
     <p className="muted">{REPORTS.find(([k]) => k === report)?.[2]}</p>
     {failed && <p className="status s4">تعذر تحميل التقرير — تحقق من الصلاحيات أو الفترة.</p>}
     {loading && <p className="muted">جارٍ تشغيل التقرير…</p>}
-    {!loading && !failed && <div className="table-wrap"><table><thead><tr>{columns.map((c) => <th key={c}>{c.replace(/_/g, ' ')}</th>)}</tr></thead><tbody>
+    {!loading && !failed && summary.length > 0 && <div className="workspace-grid">{summary.map(([key, value]) => <div className="workspace-card" key={key}><span className="badge">{summaryLabels[key] || key.replace(/_/g, ' ')}</span><strong>{displayValue(key, value)}</strong></div>)}</div>}
+    {!loading && !failed && buckets.length > 0 && <div className="workspace-grid">{buckets.map(([key, value]) => <div className="workspace-card" key={key}><span className="badge">{bucketLabels[key] || key}</span><strong>{displayValue(key, value)}</strong></div>)}</div>}
+    {!loading && !failed && (columns.length > 0 || summary.length === 0) && <div className="table-wrap"><table><thead><tr>{columns.map((c) => <th key={c}>{c.replace(/_/g, ' ')}</th>)}</tr></thead><tbody>
       {table.length === 0 ? <tr><td colSpan={Math.max(1, columns.length)}>لا توجد بيانات لهذا التقرير في الفترة المحددة</td></tr>
-        : table.map((row: Row, i: number) => <tr key={i}>{columns.map((c) => <td key={c}>{String(row[c] ?? '—')}</td>)}</tr>)}
+        : table.map((row: Row, i: number) => <tr key={i}>{columns.map((c) => <td key={c}>{displayValue(c, row[c])}</td>)}</tr>)}
     </tbody></table></div>}
   </Shell>;
 }

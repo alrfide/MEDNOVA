@@ -265,3 +265,7 @@ Phase 6 completes the buyer journey in-store: `/auth/register` with immediate bu
 ## Post-Phase 6 — admin account switching
 
 Administrators can switch from their own account into any other account from the sidebar or topbar. The switch is a short-lived, server-authorized impersonation session with an explicit return banner; it is not a client-side role selector. Every switch and return is written to `audit_events` (`account_switch_started` / `account_switch_returned`) with a shared `switchId`. The original admin session is preserved in an `HttpOnly` origin cookie, nested/self/disabled-account switches are blocked, and both switch and return remain CSRF-protected. No migration or seed change was required. See `docs/ADMIN_ACCOUNT_SWITCHING.md`.
+
+## Post-Phase 6 — per-user workspace permissions
+
+Administrators can tailor which workspace pages each account sees without changing its role. Role defaults mirror the sidebar navigation; an explicit `user_permissions` allow-list overrides them, and an empty update returns the account to its role defaults. The effective list is returned by `/auth/me`, login, registration and demo login, so the sidebar is correct immediately. Permission writes are admin-only, validated against the server catalog, transactional, and audited as `user_permissions_updated`. These permissions only control navigation; existing role checks on business endpoints remain authoritative. Migration `039_user_permissions.sql` adds the table, and the seed is unchanged. See `docs/USER_PERMISSIONS.md`.

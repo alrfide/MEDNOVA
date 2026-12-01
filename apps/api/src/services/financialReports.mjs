@@ -10,8 +10,27 @@ export function buildTrialBalance(rows = []) {
     item.credit += Number(row.credit || 0);
     accounts.set(code, item);
   }
-  const items = [...accounts.values()].map(item => ({ ...item, debit: money(item.debit), credit: money(item.credit), net_debit: money(item.debit - item.credit) })).sort((a,b) => a.account_code.localeCompare(b.account_code));
-  return { items, total_debit: sum(items.map(x => ({amount:x.debit}))), total_credit: sum(items.map(x => ({amount:x.credit}))), balanced: money(items.reduce((n,x)=>n+x.debit-x.credit,0)) === 0 };
+  const items = [...accounts.values()].map(item => {
+    const net = money(item.debit - item.credit);
+    return {
+      ...item,
+      debit_turnover: money(item.debit),
+      credit_turnover: money(item.credit),
+      debit: Math.max(0, net),
+      credit: Math.max(0, -net),
+      net_debit: net,
+    };
+  }).sort((a,b) => a.account_code.localeCompare(b.account_code));
+  const totalDebit = sum(items.map(x => ({amount:x.debit})));
+  const totalCredit = sum(items.map(x => ({amount:x.credit})));
+  return {
+    items,
+    total_debit: totalDebit,
+    total_credit: totalCredit,
+    total_debit_turnover: sum(items.map(x => ({amount:x.debit_turnover}))),
+    total_credit_turnover: sum(items.map(x => ({amount:x.credit_turnover}))),
+    balanced: money(totalDebit-totalCredit) === 0,
+  };
 }
 
 export function buildProfitAndLoss(rows = []) {
