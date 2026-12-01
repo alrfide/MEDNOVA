@@ -81,9 +81,10 @@ export const postJournal = async (client: any, journal: any, actorId: string) =>
   let lineNo = 1;
   for (const line of journal.lines) {
     await client.query(
-      `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no)
-       VALUES($1,$2,$3,$4,$5,$6,$7)`,
-      [entry.rows[0].id, line.accountCode, line.debit, line.credit, line.memo || '', line.costCenterId || null, lineNo++]
+      `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [entry.rows[0].id, line.accountCode, line.debit, line.credit, line.memo || '', line.costCenterId || null, lineNo++,
+        line.currency || null, line.foreignDebit ?? null, line.foreignCredit ?? null, line.exchangeRate ?? null]
     );
   }
   return { id: entry.rows[0].id, duplicate: false };
@@ -104,7 +105,7 @@ export const reverseJournal = async (client: any, { entryId, actorId, reason, da
   }
 
   const lines = (await client.query(
-    'SELECT account_code,debit,credit,memo,cost_center_id FROM journal_lines WHERE entry_id=$1 ORDER BY line_no NULLS LAST,id',
+    'SELECT account_code,debit,credit,memo,cost_center_id,currency,foreign_debit,foreign_credit,exchange_rate FROM journal_lines WHERE entry_id=$1 ORDER BY line_no NULLS LAST,id',
     [entryId]
   )).rows;
 
@@ -132,9 +133,10 @@ export const reverseJournal = async (client: any, { entryId, actorId, reason, da
   let lineNo = 1;
   for (const line of lines) {
     await client.query(
-      `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no)
-       VALUES($1,$2,$3,$4,$5,$6,$7)`,
-      [reversal.id, line.account_code, line.credit, line.debit, line.memo, line.cost_center_id, lineNo++]
+      `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [reversal.id, line.account_code, line.credit, line.debit, line.memo, line.cost_center_id, lineNo++,
+        line.currency || null, line.foreign_credit ?? null, line.foreign_debit ?? null, line.exchange_rate ?? null]
     );
   }
 

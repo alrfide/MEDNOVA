@@ -322,6 +322,8 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
     const lineSchema = z.object({
       accountCode, debit: z.number().nonnegative().default(0), credit: z.number().nonnegative().default(0),
       memo: z.string().trim().max(300).optional(), costCenterId: uuid.nullable().optional(),
+      currency: z.string().length(3).optional(), exchangeRate: z.number().positive().optional(),
+      foreignDebit: z.number().nonnegative().optional(), foreignCredit: z.number().nonnegative().optional(),
     }).strict();
     const parsed = z.object({
       date: journalDate,
@@ -361,9 +363,10 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
         let lineNo = 1;
         for (const line of journal.lines) {
           await client.query(
-            `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no)
-             VALUES($1,$2,$3,$4,$5,$6,$7)`,
-            [entry.id, line.accountCode, line.debit, line.credit, line.memo, line.costCenterId, lineNo++]
+            `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+            [entry.id, line.accountCode, line.debit, line.credit, line.memo, line.costCenterId, lineNo++,
+              line.currency || null, line.foreignDebit ?? null, line.foreignCredit ?? null, line.exchangeRate ?? null]
           );
         }
         await audit(client, req.user.sub, 'journal_drafted', 'journal_entry', entry.id, { source: 'manual' });

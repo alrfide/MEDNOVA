@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, BookOpen, Building2, CalendarDays, CheckCircle2, FileText, Landmark, Layers, Lock, PieChart, Plus, Receipt, RefreshCw, Repeat, Scale, Trash2, Undo2, Wallet } from 'lucide-react';
+import { Banknote, BookOpen, Building2, CalendarDays, CheckCircle2, Coins, FileText, Landmark, Layers, Lock, PieChart, Plus, Receipt, RefreshCw, Repeat, Scale, Trash2, Undo2, Wallet } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
 import { InvoicesWorkspace, ReportsWorkspace } from './IntegratedOperations';
 import { BankingWorkspace, ChequesWorkspace } from './BankingWorkspace';
@@ -10,6 +10,7 @@ import { PayrollWorkspace } from './PayrollWorkspace';
 import { TaxWorkspace } from './TaxWorkspace';
 import { ClosingReportsWorkspace } from './ClosingReportsWorkspace';
 import { CashVouchersWorkspace, RecurringJournalsWorkspace } from './CashVouchersWorkspace';
+import { CurrencyWorkspace } from './CurrencyWorkspace';
 
 type Notify = (message: string) => void;
 type Row = Record<string, any>;
@@ -213,6 +214,7 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     ['journals', 'القيود اليومية', Scale],
     ['vouchers', 'أذون القبض والصرف', Receipt],
     ['recurring', 'القيود المتكررة', Repeat],
+    ['currency', 'العملات وإعادة التقييم', Coins],
     ['periods', 'الفترات المحاسبية', CalendarDays],
     ['opening', 'الأرصدة الافتتاحية', Layers],
     ['centers', 'مراكز التكلفة', Layers],
@@ -397,6 +399,7 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     {tab === 'closing-reports' && <ClosingReportsWorkspace notify={notify}/>}
     {tab === 'vouchers' && <CashVouchersWorkspace notify={notify}/>}
     {tab === 'recurring' && <RecurringJournalsWorkspace notify={notify}/>}
+    {tab === 'currency' && <CurrencyWorkspace notify={notify}/>}
     {tab === 'invoices' && <InvoicesWorkspace notify={notify}/>}
 
     {tab === 'reports' && <ReportsWorkspace notify={notify}/>}

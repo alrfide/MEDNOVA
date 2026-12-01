@@ -4,25 +4,55 @@ const positive = n => Number.isFinite(Number(n)) && Number(n) > 0;
 /**
  * Build and validate a double-entry journal. Every entry must have at least
  * two lines, exactly one side per line, positive totals and balanced debit/credit.
+ * Lines may also carry a foreign amount (`currency`, `foreignDebit`,
+ * `foreignCredit`) and a rate; the base amount is derived from the foreign
+ * amount when it is not supplied, so both ledgers stay balanced.
  */
 export function buildJournal({ sourceType, sourceId, date = new Date().toISOString(), description, lines,
   voucherType, reference, currency, exchangeRate, notes }) {
   if (!sourceType || !sourceId || !description || !Array.isArray(lines) || lines.length < 2) throw new Error('JOURNAL_SOURCE_INVALID');
-  const normalized = lines.map(l => ({
-    accountCode: String(l.accountCode),
-    debit: round(l.debit || 0),
-    credit: round(l.credit || 0),
-    memo: l.memo || '',
-    costCenterId: l.costCenterId || null,
-  }));
+  const entryCurrency = currency || 'YER';
+  const entryRate = Number(exchangeRate || 1);
+  const normalized = lines.map(raw => {
+    const lineCurrency = raw.currency || (Number(raw.foreignDebit || 0) || Number(raw.foreignCredit || 0) ? entryCurrency : null);
+    const rate = Number(raw.exchangeRate || entryRate);
+    let foreignDebit = Number(raw.foreignDebit || 0);
+    let foreignCredit = Number(raw.foreignCredit || 0);
+    let debit = round(raw.debit || 0);
+    let credit = round(raw.credit || 0);
+    if (foreignDebit > 0 || foreignCredit > 0) {
+      if (!lineCurrency || lineCurrency === 'YER' || !Number.isFinite(rate) || rate <= 0) throw new Error('JOURNAL_FX_INVALID');
+      if ((foreignDebit > 0) === (foreignCredit > 0)) throw new Error('JOURNAL_LINE_INVALID');
+      const derivedDebit = round(foreignDebit * rate);
+      const derivedCredit = round(foreignCredit * rate);
+      if (debit > 0 && Math.abs(debit - derivedDebit) > 0.01) throw new Error('JOURNAL_FX_BASE_MISMATCH');
+      if (credit > 0 && Math.abs(credit - derivedCredit) > 0.01) throw new Error('JOURNAL_FX_BASE_MISMATCH');
+      if (debit === 0) debit = derivedDebit;
+      if (credit === 0) credit = derivedCredit;
+    } else {
+      foreignDebit = 0;
+      foreignCredit = 0;
+    }
+    return {
+      accountCode: String(raw.accountCode),
+      debit: round(debit),
+      credit: round(credit),
+      memo: raw.memo || '',
+      costCenterId: raw.costCenterId || null,
+      currency: lineCurrency || null,
+      foreignDebit: foreignDebit || null,
+      foreignCredit: foreignCredit || null,
+      exchangeRate: (foreignDebit > 0 || foreignCredit > 0) ? rate : null,
+    };
+  });
   if (normalized.some(l => !l.accountCode || l.debit < 0 || l.credit < 0 || (l.debit > 0) === (l.credit > 0))) throw new Error('JOURNAL_LINE_INVALID');
   const debit = round(normalized.reduce((s, l) => s + l.debit, 0));
   const credit = round(normalized.reduce((s, l) => s + l.credit, 0));
   if (debit <= 0 || debit !== credit) throw new Error('JOURNAL_UNBALANCED');
   return {
     sourceType, sourceId, date, description, lines: normalized, totalDebit: debit, totalCredit: credit,
-    voucherType: voucherType || 'auto', reference: reference || null, currency: currency || 'YER',
-    exchangeRate: exchangeRate || 1, notes: notes || null,
+    voucherType: voucherType || 'auto', reference: reference || null, currency: entryCurrency,
+    exchangeRate: entryRate, notes: notes || null,
   };
 }
 

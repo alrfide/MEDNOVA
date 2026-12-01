@@ -380,11 +380,40 @@ cancellation, the guards (double post/cancel, posted delete), and recurring run,
 catch-up and pause behaviour; it removes the vouchers, templates and journals it
 creates.
 
+## Phase F10 — multi-currency and revaluation (migration `048_multi_currency.sql`)
+
+- `currencies` seeds the base currency `YER` plus `USD`, `SAR` and `EUR`; more
+  currencies are added through the API.
+- `exchange_rates` stores a dated rate per `(currency, base_currency)` where the
+  rate is how many base units one foreign unit is worth; re-saving the same day
+  updates the rate instead of duplicating it.
+- `journal_lines` gains nullable `currency`, `foreign_debit`, `foreign_credit`
+  and `exchange_rate`. Base debit/credit stay in the reporting currency, so
+  every existing report is unchanged. `buildJournal` derives the base amount
+  from the foreign amount at the journal or line rate and rejects a supplied
+  base amount that does not match (`JOURNAL_FX_BASE_MISMATCH`).
+- `GET /fx/positions` and `POST /fx/revaluations/preview` group foreign lines by
+  account and currency, apply the latest rate effective on or before the date
+  and report the delta per position, flagging a missing rate instead of
+  guessing.
+- `POST /fx/revaluations` posts one balanced `adjustment` journal
+  (`source_type='fx_revaluation'`): each position moves by its delta and the net
+  difference clears to `4300` (gain) or `5400` (loss). Revaluation lines carry
+  the foreign currency code so a second run on the same date nets to zero, and
+  only one posted revaluation per date is allowed. `POST /fx/revaluations/:id/reverse`
+  reverses it and allows a fresh run.
+- UI: «العملات وإعادة التقييم» tab with currencies, dated rates, the positions
+  preview, totals and the revaluation history.
+
+Verification: live `apps/api/tests/fx.test.mjs` posts a 100-unit foreign
+receivable at 500, revalues at 600 to a 10,000 gain with exact journal lines,
+checks the duplicate guard, the zero-delta preview, the stored old/new rates,
+the mirrored reversal and a fresh run after reversal.
+
 ## Verification status
 
-- Root `npm test`: 416 tests, 404 passed, 12 skipped, 0 failed.
-- `apps/api` suite: 51 tests, 51 passed, 0 failed (serial execution).
-- Migrations `045_payroll`, `046_tax_reports` and `047_cash_vouchers` applied
-  locally.
-- Web and API builds succeed; `045`–`047` are registered in
+- Root `npm test`: 418 tests, 406 passed, 12 skipped, 0 failed.
+- `apps/api` suite: 52 tests, 52 passed, 0 failed (serial execution).
+- Migrations `045`–`048` applied locally.
+- Web and API builds succeed; `045`–`048` are registered in
   `apps/api/src/db/migrate.ts` in append-only order.
