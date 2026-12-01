@@ -7,6 +7,7 @@ import { FixedAssetsWorkspace } from './FixedAssetsWorkspace';
 import { BudgetsWorkspace } from './BudgetsWorkspace';
 import { FiscalClosingWorkspace } from './FiscalClosingWorkspace';
 import { PayrollWorkspace } from './PayrollWorkspace';
+import { TaxWorkspace } from './TaxWorkspace';
 
 type Notify = (message: string) => void;
 type Row = Record<string, any>;
@@ -216,6 +217,7 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     ['assets', 'الأصول الثابتة', Building2],
     ['budgets', 'الميزانيات', PieChart],
     ['payroll', 'الرواتب', Wallet],
+    ['tax', 'الضرائب', FileText],
     ['closing', 'الإقفال السنوي', Lock],
     ['invoices', 'الفواتير والمدفوعات', FileText],
     ['reports', 'التقارير المالية', Landmark],
@@ -385,6 +387,7 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     {tab === 'assets' && <FixedAssetsWorkspace notify={notify}/>}
     {tab === 'budgets' && <BudgetsWorkspace notify={notify}/>}
     {tab === 'payroll' && <PayrollWorkspace notify={notify}/>}
+    {tab === 'tax' && <TaxWorkspace notify={notify}/>}
     {tab === 'closing' && <FiscalClosingWorkspace notify={notify}/>}
     {tab === 'invoices' && <InvoicesWorkspace notify={notify}/>}
     {tab === 'reports' && <ReportsWorkspace notify={notify}/>}

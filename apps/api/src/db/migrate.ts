@@ -49,7 +49,8 @@ const migrations=[
   {version:'042_fixed_assets',file:path.resolve(here,'../../migrations/042_fixed_assets.sql')},
   {version:'043_budgets',file:path.resolve(here,'../../migrations/043_budgets.sql')},
   {version:'044_fiscal_closing',file:path.resolve(here,'../../migrations/044_fiscal_closing.sql')},
-  {version:'045_payroll',file:path.resolve(here,'../../migrations/045_payroll.sql')}
+  {version:'045_payroll',file:path.resolve(here,'../../migrations/045_payroll.sql')},
+  {version:'046_tax_reports',file:path.resolve(here,'../../migrations/046_tax_reports.sql')}
 ];
 export async function migrate(){
  if(!pool) throw new Error('DATABASE_NOT_CONFIGURED');
