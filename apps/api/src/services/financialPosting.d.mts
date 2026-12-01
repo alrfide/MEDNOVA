@@ -9,3 +9,4 @@ export function purchaseReturnJournal(...args: any[]): any;
 export function salesReturnJournal(...args: any[]): any;
 export function salesReturnCostJournal(...args: any[]): any;
 export function paymentJournalForInvoice(...args: any[]): any;
+export function chequeJournal(...args: any[]): any;

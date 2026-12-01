@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, CalendarDays, CheckCircle2, FileText, Landmark, Layers, Plus, RefreshCw, Scale, Trash2, Undo2, Wallet } from 'lucide-react';
+import { Banknote, BookOpen, CalendarDays, CheckCircle2, FileText, Landmark, Layers, Plus, RefreshCw, Scale, Trash2, Undo2, Wallet } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
 import { InvoicesWorkspace, ReportsWorkspace } from './IntegratedOperations';
+import { BankingWorkspace, ChequesWorkspace } from './BankingWorkspace';
 
 type Notify = (message: string) => void;
 type Row = Record<string, any>;
@@ -206,13 +207,15 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     ['periods', 'الفترات المحاسبية', CalendarDays],
     ['opening', 'الأرصدة الافتتاحية', Layers],
     ['centers', 'مراكز التكلفة', Layers],
+    ['banking', 'البنوك والمطابقة', Landmark],
+    ['cheques', 'الشيكات', Banknote],
     ['invoices', 'الفواتير والمدفوعات', FileText],
     ['reports', 'التقارير المالية', Landmark],
   ] as const;
 
   return <section className="card workspace">
     <div className="section-head">
-      <div><h2>المركز المالي</h2><p>محاسبة مزدوجة كاملة: دليل حسابات شجري، قيود يومية ومسودات وعكس، فترات مقفلة، مراكز تكلفة، وأرصدة افتتاحية — كلها على قاعدة البيانات.</p></div>
+      <div><h2>المركز المالي</h2><p>محاسبة مزدوجة كاملة: دليل حسابات شجري، قيود يومية ومسودات وعكس، فترات مقفلة، مراكز تكلفة، أرصدة افتتاحية، مطابقة بنكية وشيكات — كلها على قاعدة البيانات.</p></div>
       <div className="workspace-tools"><span className="badge">متصل بالخادم</span><button className="ghost" onClick={() => setReloadKey(key => key + 1)}><RefreshCw size={14}/> تحديث</button></div>
     </div>
     <div className="workspace-tools" style={{ flexWrap: 'wrap', gap: 6 }}>
@@ -369,6 +372,8 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
       </tbody></table></div>
     </div>}
 
+    {tab === 'banking' && <BankingWorkspace notify={notify}/>}
+    {tab === 'cheques' && <ChequesWorkspace notify={notify}/>}
     {tab === 'invoices' && <InvoicesWorkspace notify={notify}/>}
     {tab === 'reports' && <ReportsWorkspace notify={notify}/>}
   </section>;

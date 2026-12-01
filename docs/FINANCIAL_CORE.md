@@ -105,3 +105,78 @@ the existing invoices and financial reports workspaces.
 
 Bank reconciliation and cheque lifecycle, fixed assets and depreciation, budgets,
 payroll, VAT/tax reports, automatic closing entries and year-end profit transfer.
+
+## Phase F2 — banking, reconciliation and cheques (migration `041_banking_and_cheques.sql`)
+
+Additive only; `001`–`040` are untouched.
+
+### Schema
+
+- Seeded accounts: `1050` cheques in collection (asset), `2050` issued cheques
+  pending (liability), plus placeholders `1300` fixed assets, `1250` accumulated
+  depreciation, `3100` retained earnings and `5300` depreciation expense for the
+  next phases.
+- `bank_statement_lines`: imported statement rows per bank account with a unique
+  `(bank_account_id, value_date, reference, debit, credit)` index so re-importing
+  the same file inserts nothing. Status is `unmatched`, `matched` or `ignored`.
+- `bank_reconciliations`: period, statement opening/closing, book balance,
+  difference, draft/completed status and audit columns.
+- A default `BANK-1010` bank account mapped to ledger account `1010` is seeded
+  when none exists.
+
+### Cheque journals
+
+| Stage | Received | Issued |
+| --- | --- | --- |
+| Created | debit `1050` / credit `1100` | debit `2000` / credit `2050` |
+| Cleared / paid | debit `1010` / credit `1050` | debit `2050` / credit `1010` |
+| Bounced / cancelled | debit `1100` / credit `1050` | debit `2050` / credit `2000` |
+
+Each stage uses its own `source_type` (`cheque_received`, `cheque_cleared`,
+`cheque_bounced`, `cheque_issued`, `cheque_paid`, …) with the cheque id as
+`source_id`, so the `(source_type, source_id)` guard keeps exactly one journal per
+stage and a repeated transition cannot double-post.
+
+### API (`apps/api/src/bankingRoutes.mjs`)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET/POST | `/api/db/finance/bank-accounts` | List (with book balance) and create bank accounts |
+| PATCH | `/api/db/finance/bank-accounts/:id` | Rename, change IBAN or deactivate |
+| GET | `/api/db/finance/bank-accounts/:id/ledger` | Book lines + statement lines + movement summary |
+| POST | `/api/db/finance/bank-accounts/:id/statement-lines` | Idempotent statement import |
+| POST | `/api/db/finance/bank-statement-lines/:id/match` | Match a line to a posted bank journal (same side and amount) |
+| POST | `/api/db/finance/bank-statement-lines/:id/unmatch` | Undo a match |
+| POST | `/api/db/finance/bank-statement-lines/:id/ignore` | Exclude a line from reconciliation |
+| GET/POST | `/api/db/finance/bank-reconciliations` | List/create reconciliation snapshots |
+| POST | `/api/db/finance/bank-reconciliations/:id/complete` | Lock the snapshot as an audit record |
+| GET/POST | `/api/db/finance/cheques` | Filter by direction/status; create with its journal |
+| POST | `/api/db/finance/cheques/:id/transition` | Validated lifecycle transition + journal |
+
+Matching requires the journal to be posted and to contain the bank account on the
+same side with exactly the statement amount; the ledger summary compares statement
+movement against book movement, so a fully recorded and matched period shows a
+zero difference.
+
+### UI
+
+`BankingWorkspace` and `ChequesWorkspace` (in
+`apps/web/src/features/BankingWorkspace.tsx`) add two tabs to `FinanceCenter`:
+bank selection with date range, book/statement/difference cards, statement entry
+and matching, reconciliation snapshots, and the cheque register with only the
+transitions allowed by the current state.
+
+### Verification
+
+- Live `apps/api/tests/banking.test.mjs`: import → replay (0 inserted) → match →
+  double-match refused → unmatch → reconciliation (difference and completion) →
+  received cheque cleared and issued cheque paid with exact journal lines →
+  invalid transition refused. The test removes every row it creates.
+- `tests/banking-stage83.test.mjs` asserts the migration, cheque journal matrix,
+  route surface and UI wiring.
+- Root suite: 402 tests (390 passed, 12 skipped, 0 failed); API suite 44 passed.
+
+## Deferred to later financial phases
+
+Fixed assets and depreciation, budgets, payroll, VAT/tax reports, automatic
+closing entries and year-end profit transfer.

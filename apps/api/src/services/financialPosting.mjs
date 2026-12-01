@@ -157,3 +157,46 @@ export const supplierPaymentJournal = x => {
 /** Pick the correct payment journal from the invoice type. */
 export const paymentJournalForInvoice = ({ invoiceType, ...payment }) =>
   invoiceType === 'purchase' ? supplierPaymentJournal(payment) : customerPaymentJournal(payment);
+
+const CHEQUE_RULES = {
+  received: {
+    created: { sourceType: 'cheque_received', debit: '1050', credit: '1100' },
+    cleared: { sourceType: 'cheque_cleared', debit: 'BANK', credit: '1050' },
+    bounced: { sourceType: 'cheque_bounced', debit: '1100', credit: '1050' },
+    cancelled: { sourceType: 'cheque_cancelled', debit: '1100', credit: '1050' },
+  },
+  issued: {
+    created: { sourceType: 'cheque_issued', debit: '2000', credit: '2050' },
+    paid: { sourceType: 'cheque_paid', debit: '2050', credit: 'BANK' },
+    bounced: { sourceType: 'cheque_issued_bounced', debit: '2050', credit: '2000' },
+    cancelled: { sourceType: 'cheque_issued_cancelled', debit: '2050', credit: '2000' },
+  },
+};
+
+/**
+ * Cheque lifecycle journal. Each stage has its own source type so the
+ * (source_type, source_id) guard keeps one entry per stage:
+ *  - received: in hand debit 1050 / credit 1100; clearing moves 1050 to bank;
+ *    bounce or cancellation restores the receivable.
+ *  - issued: debit 2000 / credit 2050; payment moves 2050 to bank; bounce or
+ *    cancellation restores the payable.
+ */
+export const chequeJournal = x => {
+  const amount = round(x.amount || 0);
+  if (!positive(amount)) throw new Error('CHEQUE_AMOUNT_INVALID');
+  const rule = CHEQUE_RULES[x.direction]?.[x.stage];
+  if (!rule) throw new Error('CHEQUE_STAGE_INVALID');
+  const bank = x.bankAccountCode || '1010';
+  const debit = rule.debit === 'BANK' ? bank : rule.debit;
+  const credit = rule.credit === 'BANK' ? bank : rule.credit;
+  return buildJournal({
+    sourceType: rule.sourceType,
+    sourceId: x.chequeId,
+    date: x.date || new Date().toISOString(),
+    description: `شيك ${x.direction === 'received' ? 'وارد' : 'صادر'} ${x.chequeNo || x.chequeId} — ${x.stage}`,
+    lines: [
+      { accountCode: debit, debit: amount, memo: 'شيك' },
+      { accountCode: credit, credit: amount, memo: 'شيك' },
+    ],
+  });
+};
