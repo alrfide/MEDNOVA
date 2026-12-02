@@ -56,11 +56,33 @@ export const postJournal = async (client: any, journal: any, actorId: string) =>
     }
   }
 
+  const branchIds = [...new Set([journal.branchId, ...journal.lines.map((line: any) => line.branchId)].filter(Boolean))];
+  if (branchIds.length) {
+    const branches = await client.query(
+      'SELECT id FROM branches WHERE id=ANY($1::uuid[]) AND active=true',
+      [branchIds]
+    );
+    if (branches.rowCount !== branchIds.length) {
+      throw Object.assign(new Error('BRANCH_UNKNOWN'), { status: 400 });
+    }
+  }
+
+  const profitCenterIds = [...new Set(journal.lines.map((line: any) => line.profitCenterId).filter(Boolean))];
+  if (profitCenterIds.length) {
+    const centers = await client.query(
+      'SELECT id FROM profit_centers WHERE id=ANY($1::uuid[]) AND active=true',
+      [profitCenterIds]
+    );
+    if (centers.rowCount !== profitCenterIds.length) {
+      throw Object.assign(new Error('PROFIT_CENTER_UNKNOWN'), { status: 400 });
+    }
+  }
+
   const entry = await client.query(
     `INSERT INTO journal_entries(
        source_type,source_id,entry_date,description,total_debit,total_credit,status,
-       voucher_type,reference,currency,exchange_rate,period_id,created_by,posted_at,notes
-     ) VALUES($1,$2,$3,$4,$5,$6,'posted',$7,$8,$9,$10,$11,$12,now(),$13) RETURNING id`,
+       voucher_type,reference,currency,exchange_rate,period_id,created_by,posted_at,notes,branch_id
+     ) VALUES($1,$2,$3,$4,$5,$6,'posted',$7,$8,$9,$10,$11,$12,now(),$13,$14) RETURNING id`,
     [
       journal.sourceType,
       journal.sourceId,
@@ -75,16 +97,18 @@ export const postJournal = async (client: any, journal: any, actorId: string) =>
       period?.id || null,
       actorId,
       journal.notes || null,
+      journal.branchId || null,
     ]
   );
 
   let lineNo = 1;
   for (const line of journal.lines) {
     await client.query(
-      `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate,branch_id,profit_center_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [entry.rows[0].id, line.accountCode, line.debit, line.credit, line.memo || '', line.costCenterId || null, lineNo++,
-        line.currency || null, line.foreignDebit ?? null, line.foreignCredit ?? null, line.exchangeRate ?? null]
+        line.currency || null, line.foreignDebit ?? null, line.foreignCredit ?? null, line.exchangeRate ?? null,
+        line.branchId || null, line.profitCenterId || null]
     );
   }
   return { id: entry.rows[0].id, duplicate: false };
@@ -108,7 +132,7 @@ export const reverseJournal = async (client: any, { entryId, actorId, reason, da
   }
 
   const lines = (await client.query(
-    'SELECT account_code,debit,credit,memo,cost_center_id,currency,foreign_debit,foreign_credit,exchange_rate FROM journal_lines WHERE entry_id=$1 ORDER BY line_no NULLS LAST,id',
+    'SELECT account_code,debit,credit,memo,cost_center_id,currency,foreign_debit,foreign_credit,exchange_rate,branch_id,profit_center_id FROM journal_lines WHERE entry_id=$1 ORDER BY line_no NULLS LAST,id',
     [entryId]
   )).rows;
 
@@ -116,8 +140,8 @@ export const reverseJournal = async (client: any, { entryId, actorId, reason, da
   const reversal = (await client.query(
     `INSERT INTO journal_entries(
        source_type,source_id,entry_date,description,total_debit,total_credit,status,
-       voucher_type,reference,currency,exchange_rate,period_id,created_by,posted_at,reversal_of,reversal_reason
-     ) VALUES('reversal',$1,$2,$3,$4,$4,'posted',$5,$6,$7,$8,$9,$10,now(),$1,$11) RETURNING id`,
+       voucher_type,reference,currency,exchange_rate,period_id,created_by,posted_at,reversal_of,reversal_reason,branch_id
+     ) VALUES('reversal',$1,$2,$3,$4,$4,'posted',$5,$6,$7,$8,$9,$10,now(),$1,$11,$12) RETURNING id`,
     [
       original.id,
       reversalDate,
@@ -130,16 +154,18 @@ export const reverseJournal = async (client: any, { entryId, actorId, reason, da
       period?.id || null,
       actorId,
       String(reason).trim(),
+      original.branch_id || null,
     ]
   )).rows[0];
 
   let lineNo = 1;
   for (const line of lines) {
     await client.query(
-      `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate,branch_id,profit_center_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [reversal.id, line.account_code, line.credit, line.debit, line.memo, line.cost_center_id, lineNo++,
-        line.currency || null, line.foreign_credit ?? null, line.foreign_debit ?? null, line.exchange_rate ?? null]
+        line.currency || null, line.foreign_credit ?? null, line.foreign_debit ?? null, line.exchange_rate ?? null,
+        line.branch_id || null, line.profit_center_id || null]
     );
   }
 

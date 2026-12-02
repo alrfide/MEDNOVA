@@ -13,6 +13,8 @@ import { CashVouchersWorkspace, RecurringJournalsWorkspace } from './CashVoucher
 import { CurrencyWorkspace } from './CurrencyWorkspace';
 import { PartyStatementsWorkspace } from './PartyStatementsWorkspace';
 import { WithholdingTaxWorkspace } from './WithholdingTaxWorkspace';
+import { OrgStructureWorkspace } from './OrgStructureWorkspace';
+import { ApprovalsDividendsWorkspace } from './ApprovalsDividendsWorkspace';
 
 type Notify = (message: string) => void;
 type Row = Record<string, any>;
@@ -39,7 +41,7 @@ const errorText = (error: any, fallback: string) => {
   return labels[code] || code || fallback;
 };
 
-const emptyLine = () => ({ accountCode: '', debit: '', credit: '', memo: '', costCenterId: '' });
+const emptyLine = () => ({ accountCode: '', debit: '', credit: '', memo: '', costCenterId: '', profitCenterId: '' });
 
 export default function FinanceCenter({ notify }: { notify: Notify }) {
   const [tab, setTab] = useState('overview');
@@ -49,12 +51,14 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
   const [overview, setOverview] = useState<any>(null);
   const [accounts, setAccounts] = useState<Row[]>([]);
   const [centers, setCenters] = useState<Row[]>([]);
+  const [branches, setBranches] = useState<Row[]>([]);
+  const [profitCenters, setProfitCenters] = useState<Row[]>([]);
   const [years, setYears] = useState<Row[]>([]);
   const [journals, setJournals] = useState<{ items: Row[]; total: number }>({ items: [], total: 0 });
   const [journalStatus, setJournalStatus] = useState('');
   const [journalFrom, setJournalFrom] = useState('');
   const [journalTo, setJournalTo] = useState('');
-  const [journalForm, setJournalForm] = useState({ date: new Date().toISOString().slice(0, 10), description: '', reference: '', status: 'posted' });
+  const [journalForm, setJournalForm] = useState({ date: new Date().toISOString().slice(0, 10), description: '', reference: '', status: 'posted', branchId: '' });
   const [journalLines, setJournalLines] = useState<Row[]>([emptyLine(), emptyLine()]);
   const [accountForm, setAccountForm] = useState({ code: '', name: '', accountType: 'asset', normalBalance: 'debit', parentCode: '', isPostable: true });
   const [centerForm, setCenterForm] = useState({ code: '', name: '' });
@@ -77,16 +81,20 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
   const loadCore = async () => {
     setError('');
     try {
-      const [ov, ac, cc, fy] = await Promise.all([
+      const [ov, ac, cc, fy, br, pc] = await Promise.all([
         apiRequest('/api/db/finance/overview'),
         apiRequest('/api/db/finance/accounts'),
         apiRequest('/api/db/finance/cost-centers'),
         apiRequest('/api/db/finance/fiscal-years'),
+        apiRequest('/api/db/finance/branches').catch(() => ({ items: [] })),
+        apiRequest('/api/db/finance/profit-centers').catch(() => ({ items: [] })),
       ]);
       setOverview(ov);
       setAccounts(ac.items || []);
       setCenters(cc.items || []);
       setYears(fy.items || []);
+      setBranches(br.items || []);
+      setProfitCenters(pc.items || []);
       setOpeningYear(previous => previous || (fy.items?.[0]?.id || ''));
     } catch (e: any) {
       setError(errorText(e, 'تعذر تحميل البيانات المالية — تحقق من اتصال الخادم.'));
@@ -169,11 +177,12 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
         debit: Number(line.debit || 0), credit: Number(line.credit || 0),
         memo: line.memo || undefined,
         costCenterId: line.costCenterId || undefined,
+        profitCenterId: line.profitCenterId || undefined,
       }));
     if (lines.length < 2) throw new Error('أضف سطرين على الأقل');
     await apiRequest('/api/db/finance/journal-entries', {
       method: 'POST',
-      body: { date: journalForm.date, description: journalForm.description, reference: journalForm.reference || undefined, voucherType: 'manual', status, lines },
+      body: { date: journalForm.date, description: journalForm.description, reference: journalForm.reference || undefined, voucherType: 'manual', status, branchId: journalForm.branchId || undefined, lines },
     });
     setJournalForm({ ...journalForm, description: '', reference: '' });
     setJournalLines([emptyLine(), emptyLine()]);
@@ -228,6 +237,8 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     ['payroll', 'الرواتب', Wallet],
     ['tax', 'الضرائب', FileText],
     ['wht', 'الضريبة المستقطعة', FileText],
+    ['org', 'الفروع ومراكز الربح', Building2],
+    ['approvals', 'الموافقات والأرباح', CheckCircle2],
     ['closing', 'الإقفال السنوي', Lock],
     ['closing-reports', 'تقارير الإقفال', Landmark],
     ['invoices', 'الفواتير والمدفوعات', FileText],
@@ -294,14 +305,21 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
         <label>التاريخ<input type="date" value={journalForm.date} onChange={e => setJournalForm({ ...journalForm, date: e.target.value })}/></label>
         <label>الوصف<input value={journalForm.description} placeholder="مثال: إثبات مصروف إيجار" onChange={e => setJournalForm({ ...journalForm, description: e.target.value })}/></label>
         <label>المرجع<input value={journalForm.reference} placeholder="رقم مستند اختياري" onChange={e => setJournalForm({ ...journalForm, reference: e.target.value })}/></label>
+        <label>الفرع<select value={journalForm.branchId} onChange={e => setJournalForm({ ...journalForm, branchId: e.target.value })}>
+          <option value="">بدون فرع</option>
+          {branches.filter(branch => branch.active).map(branch => <option key={branch.id} value={branch.id}>{branch.code} — {branch.name}</option>)}
+        </select></label>
       </div>
-      <div className="table-wrap"><table><thead><tr><th>الحساب</th><th>مركز التكلفة</th><th>مدين</th><th>دائن</th><th>ملاحظة</th><th></th></tr></thead><tbody>
+      <div className="table-wrap"><table><thead><tr><th>الحساب</th><th>مركز التكلفة</th><th>مركز الربح</th><th>مدين</th><th>دائن</th><th>ملاحظة</th><th></th></tr></thead><tbody>
         {journalLines.map((line, index) => <tr key={index}>
           <td><select value={line.accountCode} onChange={e => setJournalLines(lines => lines.map((item, i) => i === index ? { ...item, accountCode: e.target.value } : item))}>
             <option value="">اختر حساباً</option>{postable.map(a => <option key={a.code} value={a.code}>{a.code} — {a.name}</option>)}
           </select></td>
           <td><select value={line.costCenterId} onChange={e => setJournalLines(lines => lines.map((item, i) => i === index ? { ...item, costCenterId: e.target.value } : item))}>
             <option value="">بدون</option>{centers.filter(c => c.active).map(c => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
+          </select></td>
+          <td><select value={line.profitCenterId} onChange={e => setJournalLines(lines => lines.map((item, i) => i === index ? { ...item, profitCenterId: e.target.value } : item))}>
+            <option value="">بدون</option>{profitCenters.filter(c => c.active).map(c => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
           </select></td>
           <td><input type="number" min="0" step="0.01" value={line.debit} onChange={e => setJournalLines(lines => lines.map((item, i) => i === index ? { ...item, debit: e.target.value, credit: '' } : item))}/></td>
           <td><input type="number" min="0" step="0.01" value={line.credit} onChange={e => setJournalLines(lines => lines.map((item, i) => i === index ? { ...item, credit: e.target.value, debit: '' } : item))}/></td>
@@ -400,6 +418,8 @@ export default function FinanceCenter({ notify }: { notify: Notify }) {
     {tab === 'payroll' && <PayrollWorkspace notify={notify}/>}
     {tab === 'tax' && <TaxWorkspace notify={notify}/>}
     {tab === 'wht' && <WithholdingTaxWorkspace notify={notify}/>}
+    {tab === 'org' && <OrgStructureWorkspace notify={notify}/>}
+    {tab === 'approvals' && <ApprovalsDividendsWorkspace notify={notify}/>}
     {tab === 'closing' && <FiscalClosingWorkspace notify={notify}/>}
     {tab === 'closing-reports' && <ClosingReportsWorkspace notify={notify}/>}
     {tab === 'vouchers' && <CashVouchersWorkspace notify={notify}/>}

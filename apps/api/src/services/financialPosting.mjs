@@ -9,7 +9,7 @@ const positive = n => Number.isFinite(Number(n)) && Number(n) > 0;
  * amount when it is not supplied, so both ledgers stay balanced.
  */
 export function buildJournal({ sourceType, sourceId, date = new Date().toISOString(), description, lines,
-  voucherType, reference, currency, exchangeRate, notes }) {
+  voucherType, reference, currency, exchangeRate, notes, branchId }) {
   if (!sourceType || !sourceId || !description || !Array.isArray(lines) || lines.length < 2) throw new Error('JOURNAL_SOURCE_INVALID');
   const entryCurrency = currency || 'YER';
   const entryRate = Number(exchangeRate || 1);
@@ -39,6 +39,8 @@ export function buildJournal({ sourceType, sourceId, date = new Date().toISOStri
       credit: round(credit),
       memo: raw.memo || '',
       costCenterId: raw.costCenterId || null,
+      branchId: raw.branchId || null,
+      profitCenterId: raw.profitCenterId || null,
       currency: lineCurrency || null,
       foreignDebit: foreignDebit || null,
       foreignCredit: foreignCredit || null,
@@ -52,7 +54,7 @@ export function buildJournal({ sourceType, sourceId, date = new Date().toISOStri
   return {
     sourceType, sourceId, date, description, lines: normalized, totalDebit: debit, totalCredit: credit,
     voucherType: voucherType || 'auto', reference: reference || null, currency: entryCurrency,
-    exchangeRate: entryRate, notes: notes || null,
+    exchangeRate: entryRate, notes: notes || null, branchId: branchId || null,
   };
 }
 

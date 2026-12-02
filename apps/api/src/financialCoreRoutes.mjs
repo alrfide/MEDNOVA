@@ -281,18 +281,22 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
       const clause = where.length ? ` WHERE ${where.join(' AND ')}` : '';
       const total = (await query(`SELECT COUNT(*)::int AS total FROM journal_entries je${clause}`, values)).rows[0].total;
       const entries = (await query(
-        `SELECT je.*,u.full_name AS created_by_name,
+        `SELECT je.*,u.full_name AS created_by_name,b.name AS branch_name,
           (SELECT COUNT(*)::int FROM journal_lines jl WHERE jl.entry_id=je.id) AS line_count
          FROM journal_entries je LEFT JOIN app_users u ON u.id=je.created_by
+         LEFT JOIN branches b ON b.id=je.branch_id
          ${clause} ORDER BY je.entry_date DESC,je.created_at DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
         [...values, limit, offset]
       )).rows;
       const ids = entries.map(entry => entry.id);
       const lines = ids.length ? (await query(
         `SELECT jl.entry_id,jl.account_code,ca.name AS account_name,jl.debit,jl.credit,jl.memo,jl.line_no,
-          jl.cost_center_id,cc.name AS cost_center_name
+          jl.cost_center_id,cc.name AS cost_center_name,
+          jl.branch_id,b.name AS branch_name,jl.profit_center_id,pc.name AS profit_center_name
          FROM journal_lines jl LEFT JOIN chart_accounts ca ON ca.code=jl.account_code
          LEFT JOIN cost_centers cc ON cc.id=jl.cost_center_id
+         LEFT JOIN branches b ON b.id=jl.branch_id
+         LEFT JOIN profit_centers pc ON pc.id=jl.profit_center_id
          WHERE jl.entry_id=ANY($1::uuid[]) ORDER BY jl.entry_id,jl.line_no NULLS LAST,jl.id`, [ids]
       )).rows : [];
       const byEntry = new Map();
@@ -309,9 +313,12 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
       const entry = (await query('SELECT * FROM journal_entries WHERE id=$1', [String(req.params.id)])).rows[0];
       if (!entry) return res.status(404).json({ error: 'JOURNAL_NOT_FOUND' });
       const lines = (await query(
-        `SELECT jl.*,ca.name AS account_name,cc.name AS cost_center_name
+        `SELECT jl.*,ca.name AS account_name,cc.name AS cost_center_name,
+          b.name AS branch_name,pc.name AS profit_center_name
          FROM journal_lines jl LEFT JOIN chart_accounts ca ON ca.code=jl.account_code
          LEFT JOIN cost_centers cc ON cc.id=jl.cost_center_id
+         LEFT JOIN branches b ON b.id=jl.branch_id
+         LEFT JOIN profit_centers pc ON pc.id=jl.profit_center_id
          WHERE jl.entry_id=$1 ORDER BY jl.line_no NULLS LAST,jl.id`, [entry.id]
       )).rows;
       res.json({ item: { ...entry, lines } });
@@ -322,6 +329,7 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
     const lineSchema = z.object({
       accountCode, debit: z.number().nonnegative().default(0), credit: z.number().nonnegative().default(0),
       memo: z.string().trim().max(300).optional(), costCenterId: uuid.nullable().optional(),
+      branchId: uuid.nullable().optional(), profitCenterId: uuid.nullable().optional(),
       currency: z.string().length(3).optional(), exchangeRate: z.number().positive().optional(),
       foreignDebit: z.number().nonnegative().optional(), foreignCredit: z.number().nonnegative().optional(),
     }).strict();
@@ -333,6 +341,7 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
       exchangeRate: z.number().positive().optional(),
       voucherType: z.enum(['manual', 'opening', 'closing', 'adjustment']).optional(),
       status: z.enum(['draft', 'posted']).optional(),
+      branchId: uuid.nullable().optional(),
       lines: z.array(lineSchema).min(2).max(200),
     }).strict().safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'INVALID_JOURNAL' });
@@ -341,7 +350,8 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
         sourceType: 'manual', sourceId: randomUUID(), date: parsed.data.date,
         description: parsed.data.description, reference: parsed.data.reference,
         currency: parsed.data.currency, exchangeRate: parsed.data.exchangeRate,
-        voucherType: parsed.data.voucherType || 'manual', lines: parsed.data.lines,
+        voucherType: parsed.data.voucherType || 'manual', branchId: parsed.data.branchId || null,
+        lines: parsed.data.lines,
       });
       const status = parsed.data.status || 'posted';
       const result = await withTransaction(async client => {
@@ -354,19 +364,20 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
         if (period && period.status !== 'open') throw Object.assign(new Error('ACCOUNTING_PERIOD_CLOSED'), { status: 409 });
         const entry = (await client.query(
           `INSERT INTO journal_entries(id,source_type,source_id,entry_date,description,total_debit,total_credit,status,
-             voucher_type,reference,currency,exchange_rate,period_id,created_by,notes)
-           VALUES($1,'manual',$2,$3,$4,$5,$6,'draft',$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+             voucher_type,reference,currency,exchange_rate,period_id,created_by,notes,branch_id)
+           VALUES($1,'manual',$2,$3,$4,$5,$6,'draft',$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
           [journal.sourceId, journal.sourceId, journal.date, journal.description, journal.totalDebit, journal.totalCredit,
             journal.voucherType, journal.reference, journal.currency, journal.exchangeRate, period?.id || null,
-            String(req.user.sub), journal.notes]
+            String(req.user.sub), journal.notes, journal.branchId || null]
         )).rows[0];
         let lineNo = 1;
         for (const line of journal.lines) {
           await client.query(
-            `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+            `INSERT INTO journal_lines(entry_id,account_code,debit,credit,memo,cost_center_id,line_no,currency,foreign_debit,foreign_credit,exchange_rate,branch_id,profit_center_id)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
             [entry.id, line.accountCode, line.debit, line.credit, line.memo, line.costCenterId, lineNo++,
-              line.currency || null, line.foreignDebit ?? null, line.foreignCredit ?? null, line.exchangeRate ?? null]
+              line.currency || null, line.foreignDebit ?? null, line.foreignCredit ?? null, line.exchangeRate ?? null,
+              line.branchId || null, line.profitCenterId || null]
           );
         }
         await audit(client, req.user.sub, 'journal_drafted', 'journal_entry', entry.id, { source: 'manual' });

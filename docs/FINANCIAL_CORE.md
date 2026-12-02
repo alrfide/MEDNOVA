@@ -485,10 +485,49 @@ and the full WHT lifecycle including a posted-certificate reversal, invoice
 over-withholding guard, report totals, remittance payment and post-remittance
 guards. It resets payroll settings and removes everything it creates.
 
+## Phase F13 — branches, profit centers, approvals and dividends (migration `050_branches_profit_centers_approvals_dividends.sql`)
+
+- New accounts: `2260` dividends payable (liability) and `3200` dividends
+  declared (equity).
+- `branches` is an analytical dimension on journal entries and lines;
+  `profit_centers` is an analytical dimension on journal lines. Both are
+  admin-maintained with active flags and seeded with `BR-MAIN` and `PC-GEN`.
+  Manual journals accept `branchId` at entry level and `branchId` /
+  `profitCenterId` per line; automated posting validates active dimensions
+  (`BRANCH_UNKNOWN`, `PROFIT_CENTER_UNKNOWN`) and reversals copy them.
+- `approval_requests` drives the draft journal workflow: a draft can have one
+  pending request (partial unique index), approval posts the journal after
+  checking the period is open and every account is postable, and rejection or
+  cancellation leaves the journal as a draft.
+- `partners` stores admin-defined ownership percentages (never inferred);
+  `dividend_declarations` follows draft → posted → paid → cancelled with a
+  sequenced `DIV-YYYY-NNNNN` number. Posting debits `3200` and credits `2260`;
+  payment debits `2260` and credits the chosen bank `1010` or cash `1000`.
+  Cancelling a posted or paid declaration reverses its payment and declaration
+  journals and records the reversal entry.
+- Reports: branch and profit-center contribution over a date range. Revenue is
+  credit − debit on revenue accounts, expenses are debit − credit on expense
+  accounts, and cancelled dividends are excluded from the per-partner
+  declared/paid/outstanding report.
+- UI: new «الفروع ومراكز الربح» tab (branch/profit-center setup plus both
+  contribution reports) and «الموافقات والأرباح» tab (approval queue, partners,
+  dividend entry/posting/payment/cancellation and per-partner report). The
+  manual journal form now exposes the branch and per-line profit center.
+
+Verification: live `apps/api/tests/branches-dividends.test.mjs` creates a branch
+and profit center, posts a draft through the approval workflow, checks the
+rejected-draft path, asserts both contribution reports, and runs the full
+dividend lifecycle including duplicate-partner guards and two cancellation
+reversals, then purges its journals, year and periods. Root
+`tests/org-structure-stage94.test.mjs` asserts the migration, posting adapter,
+routes, registrations and UI wiring.
+
 ## Verification status
 
-- Root `npm test`: 420 tests, 408 passed, 12 skipped, 0 failed.
-- `apps/api` suite: 54 tests, 54 passed, 0 failed (serial execution).
-- Migrations `045`–`049` applied locally.
-- Web and API builds succeed; `045`–`049` are registered in
+- Root `npm test`: 421 tests, 409 passed, 12 skipped, 0 failed.
+- `apps/api` suite: 55 tests, 55 passed, 0 failed (serial execution).
+- Migrations `045`–`050` applied locally.
+- Web and API builds succeed; `045`–`050` are registered in
   `apps/api/src/db/migrate.ts` in append-only order.
+- Browser-verified the «الفروع ومراكز الربح» and «الموافقات والأرباح» tabs
+  with zero console errors.
