@@ -14,7 +14,7 @@ import { notificationRepository } from './db/notificationCenter.js';
 import { resolveSalePrice, bestOfferDiscount, defaultChannelPriceListId } from './services/pricingEngine.mjs';
 import { buildTrialBalance, buildProfitAndLoss, buildBalanceSheet, buildCashFlow, buildAging, buildInventoryReconciliation } from './services/financialReports.mjs';
 import { postJournal } from './db/financialAdapter.js';
-import { salesInvoiceJournal, supplierInvoiceJournal, salesCostJournal, purchaseReceiptJournal, purchaseReturnJournal, salesReturnJournal, salesReturnCostJournal, paymentJournalForInvoice } from './services/financialPosting.mjs';
+import { salesInvoiceJournal, supplierInvoiceJournal, salesCostJournal, purchaseReceiptJournal, purchaseReturnJournal, salesReturnJournal, salesReturnCostJournal, paymentJournalForInvoice, inventoryWriteOffJournal } from './services/financialPosting.mjs';
 import { createRateLimiter, normalizeAllowedOrigins, isOriginAllowed, demoAuthEnabled, validateJwtClaims } from './security/hardening.mjs';
 import { createHash, randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { normalizeAuditFilters, safeAuditRow, auditRowsToCSV } from './services/auditReports.mjs';
@@ -501,7 +501,40 @@ async function setBatchStatus(req:any,res:any,to:string,from:string[],action:str
 app.post('/api/db/batches/:id/recall',auth,allow('admin'),async(req:any,res:any)=>setBatchStatus(req,res,'recalled',['active','quarantined'],'batch_recalled'));
 app.post('/api/db/batches/:id/quarantine',auth,allow('admin','warehouse'),async(req:any,res:any)=>setBatchStatus(req,res,'quarantined',['active'],'batch_quarantined'));
 app.post('/api/db/batches/:id/release',auth,allow('admin'),async(req:any,res:any)=>setBatchStatus(req,res,'active',['quarantined'],'batch_released'));
-app.post('/api/db/batches/:id/write-off',auth,allow('admin'),async(req:any,res:any)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const out=await withTransaction(async(c:any)=>{const q=await c.query('SELECT id,status FROM batches WHERE id=$1 FOR UPDATE',[String(req.params.id)]);if(!q.rowCount)throw Object.assign(new Error('BATCH_NOT_FOUND'),{status:404});if(!['quarantined','recalled'].includes(q.rows[0].status))throw Object.assign(new Error('WRITE_OFF_REQUIRES_QUARANTINE_OR_RECALL'),{status:409});const balances=await c.query('SELECT warehouse_id,quantity,reserved FROM stock_balances WHERE batch_id=$1 AND quantity>0 FOR UPDATE',[req.params.id]);let units=0;for(const b of balances.rows){await c.query('UPDATE stock_balances SET quantity=0,reserved=0 WHERE warehouse_id=$1 AND batch_id=$2',[b.warehouse_id,req.params.id]);await c.query("INSERT INTO stock_movements(warehouse_id,batch_id,type,quantity,reference_type,reference_id,actor_id,reason) VALUES($1,$2,'adjustment',$3,'batch_write_off',$4,$5,$6)",[b.warehouse_id,req.params.id,b.quantity,req.params.id,req.user.sub,typeof req.body?.reason==='string'&&req.body.reason.trim()?req.body.reason.trim():'إتلاف دفعة محجوزة/مسترجعة']);units+=Number(b.quantity);}await c.query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[req.user.sub,'batch_written_off','batch',req.params.id,{units,reason:req.body?.reason||'إتلاف دفعة محجوزة/مسترجعة'}]);return {writtenOffUnits:units};});res.json(out);}catch(e:any){res.status(e.status||500).json({error:e.message||'WRITE_OFF_FAILED'});}});
+app.post('/api/db/batches/:id/write-off',auth,allow('admin'),async(req:any,res:any)=>{
+  if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});
+  try{
+    const out=await withTransaction(async(c:any)=>{
+      const q=await c.query('SELECT id,status,batch_no,unit_cost FROM batches WHERE id=$1 FOR UPDATE',[String(req.params.id)]);
+      if(!q.rowCount)throw Object.assign(new Error('BATCH_NOT_FOUND'),{status:404});
+      const batch=q.rows[0];
+      if(!['quarantined','recalled'].includes(batch.status))throw Object.assign(new Error('WRITE_OFF_REQUIRES_QUARANTINE_OR_RECALL'),{status:409});
+      const reason=typeof req.body?.reason==='string'&&req.body.reason.trim()?req.body.reason.trim():'إتلاف دفعة محجوزة/مسترجعة';
+      const balances=await c.query('SELECT warehouse_id,quantity,reserved FROM stock_balances WHERE batch_id=$1 AND quantity>0 FOR UPDATE',[req.params.id]);
+      let units=0;
+      for(const b of balances.rows){
+        await c.query('UPDATE stock_balances SET quantity=0,reserved=0 WHERE warehouse_id=$1 AND batch_id=$2',[b.warehouse_id,req.params.id]);
+        await c.query("INSERT INTO stock_movements(warehouse_id,batch_id,type,quantity,reference_type,reference_id,actor_id,reason) VALUES($1,$2,'adjustment',$3,'batch_write_off',$4,$5,$6)",[b.warehouse_id,req.params.id,b.quantity,req.params.id,req.user.sub,reason]);
+        units+=Number(b.quantity);
+      }
+      // Value the loss from the batch's recorded cost. When the cost is absent
+      // or zero we deliberately post no journal instead of inventing a value.
+      const unitCost=Number(batch.unit_cost||0);
+      const writeOffValue=unitCost>0?Math.round((units*unitCost+Number.EPSILON)*100)/100:0;
+      let journalEntryId=null;
+      if(units>0&&unitCost>0){
+        const journal=inventoryWriteOffJournal({batchId:batch.id,batchNo:batch.batch_no,units,unitCost,date:new Date().toISOString()});
+        if(journal){
+          const posted=await postJournal(c,journal,req.user.sub);
+          journalEntryId=posted.id;
+        }
+      }
+      await c.query('INSERT INTO audit_events(actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[req.user.sub,'batch_written_off','batch',req.params.id,{units,reason,unit_cost:unitCost||null,write_off_value:writeOffValue||null,journal_entry_id:journalEntryId}]);
+      return {writtenOffUnits:units,unitCost:unitCost||null,writeOffValue:writeOffValue||null,journalEntryId};
+    });
+    res.json(out);
+  }catch(e:any){res.status(e.status||500).json({error:e.message||'WRITE_OFF_FAILED'});}
+});
 app.get('/api/db/expiry-alerts',auth,allow('admin','warehouse','accountant'),async(_req,res)=>{if(!pool)return res.status(503).json({error:'DATABASE_NOT_CONFIGURED'});try{const rows=(await query(`SELECT b.id,b.batch_no,b.expiry_date,b.status,p.sku,p.name AS product_name,w.name AS warehouse_name,sb.quantity,(b.expiry_date-CURRENT_DATE) AS days FROM batches b JOIN products p ON p.id=b.product_id JOIN stock_balances sb ON sb.batch_id=b.id JOIN warehouses w ON w.id=sb.warehouse_id WHERE b.expiry_date IS NOT NULL AND sb.quantity>0 AND b.expiry_date<=CURRENT_DATE+90 ORDER BY b.expiry_date`)).rows;const bucket=(fn:(d:number)=>boolean)=>rows.filter((r:any)=>fn(Number(r.days)));res.json({expired:bucket(d=>d<0),within30:bucket(d=>d>=0&&d<=30),within60:bucket(d=>d>30&&d<=60),within90:bucket(d=>d>60&&d<=90)});}catch{res.status(500).json({error:'DATABASE_QUERY_FAILED'});}});
 
 const reportQuerySchema=z.object({from:z.string().date().optional(),to:z.string().date().optional()}).refine(v=>!v.from||!v.to||v.from<=v.to,{message:'INVALID_DATE_RANGE'});

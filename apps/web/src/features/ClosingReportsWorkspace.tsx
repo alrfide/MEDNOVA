@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, FileSpreadsheet, RefreshCw, Scale } from 'lucide-react';
+import { BarChart3, FileSpreadsheet, RefreshCw, Scale, Wallet } from 'lucide-react';
 import { apiRequest } from '../api/client.mjs';
 
 type Notify = (message: string) => void;
@@ -12,7 +12,14 @@ const REPORTS = [
   ['trial', 'ميزان المراجعة', Scale],
   ['income', 'قائمة الدخل', BarChart3],
   ['balance', 'الميزانية العمومية', FileSpreadsheet],
+  ['cash', 'التدفقات النقدية', Wallet],
   ['summary', 'ملخص الإقفال', FileSpreadsheet],
+] as const;
+
+const CASH_SECTIONS = [
+  ['operating', 'الأنشطة التشغيلية'],
+  ['investing', 'الأنشطة الاستثمارية'],
+  ['financing', 'الأنشطة التمويلية'],
 ] as const;
 
 const LABELS: Record<string, string> = {
@@ -22,6 +29,7 @@ const LABELS: Record<string, string> = {
   TRIAL_BALANCE_FAILED: 'تعذر إنشاء ميزان المراجعة.',
   INCOME_STATEMENT_FAILED: 'تعذر إنشاء قائمة الدخل.',
   BALANCE_SHEET_FAILED: 'تعذر إنشاء الميزانية العمومية.',
+  CASH_FLOW_FAILED: 'تعذر إنشاء قائمة التدفقات النقدية.',
   CLOSING_SUMMARY_FAILED: 'تعذر إنشاء ملخص الإقفال.',
 };
 const errorText = (error: any, fallback: string) => {
@@ -57,6 +65,7 @@ export function ClosingReportsWorkspace({ notify }: { notify: Notify }) {
       trial: `/api/db/finance/reports/trial-balance?fiscalYearId=${encodeURIComponent(selected)}`,
       income: `/api/db/finance/reports/income-statement?fiscalYearId=${encodeURIComponent(selected)}`,
       balance: `/api/db/finance/reports/balance-sheet?fiscalYearId=${encodeURIComponent(selected)}`,
+      cash: `/api/db/finance/reports/cash-flow?fiscalYearId=${encodeURIComponent(selected)}`,
       summary: `/api/db/finance/reports/closing-summary?fiscalYearId=${encodeURIComponent(selected)}`,
     };
     apiRequest(paths[report]).then(result => {
@@ -150,6 +159,38 @@ export function ClosingReportsWorkspace({ notify }: { notify: Notify }) {
               </tr>)}
           </tbody>
         </table></div>
+      </div>
+      : report === 'cash' ? <div>
+        <div className="workspace-grid">
+          <div className="workspace-card"><span className="badge">نقدية أول الفترة</span><strong>{money(data.opening_cash)}</strong></div>
+          <div className="workspace-card"><span className="badge">التشغيلية</span><strong>{money(data.operating?.net)}</strong></div>
+          <div className="workspace-card"><span className="badge">الاستثمارية</span><strong>{money(data.investing?.net)}</strong></div>
+          <div className="workspace-card"><span className="badge">التمويلية</span><strong>{money(data.financing?.net)}</strong></div>
+          <div className="workspace-card"><span className="badge">صافي التغير</span><strong>{money(data.net_change)}</strong></div>
+          <div className="workspace-card"><span className="badge">نقدية آخر الفترة</span><strong>{money(data.closing_cash)}</strong></div>
+          <div className="workspace-card"><span className="badge">التوازن</span><strong>{data.balanced ? 'متوازن' : 'غير متوازن'}</strong></div>
+        </div>
+        {CASH_SECTIONS.map(([key, label]) => {
+          const section = data.sections?.[key];
+          const rows = section?.items || [];
+          return <div key={key} style={{ marginTop: 12 }}>
+            <div className="section-head inventory-table-head">
+              <div><h4>{label}</h4><p>تدفق داخل {money(section?.inflow)} — تدفق خارج {money(section?.outflow)} — الصافي {money(section?.net)}</p></div>
+            </div>
+            <div className="table-wrap"><table>
+              <thead><tr><th>الحساب</th><th>تدفق داخل</th><th>تدفق خارج</th><th>الصافي</th></tr></thead>
+              <tbody>
+                {rows.length === 0 ? <tr><td colSpan={4}>لا توجد حركة نقدية في هذا القسم.</td></tr>
+                  : rows.map((row: Row) => <tr key={`${row.account_code}-${row.source_type}`}>
+                    <td>{row.account_code} — {row.account_name}</td>
+                    <td className="cat-num">{money(row.inflow)}</td>
+                    <td className="cat-num">{money(row.outflow)}</td>
+                    <td className="cat-num"><b>{money(row.amount)}</b></td>
+                  </tr>)}
+              </tbody>
+            </table></div>
+          </div>;
+        })}
       </div>
       : <div>
         <div className="workspace-grid">

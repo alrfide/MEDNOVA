@@ -19,6 +19,7 @@ const LABELS: Record<string, string> = {
   BRANCH_UNKNOWN: 'الفرع غير موجود أو غير مفعّل.',
   PROFIT_CENTER_UNKNOWN: 'مركز الربح غير موجود أو غير مفعّل.',
   COST_CENTER_UNKNOWN: 'مركز التكلفة غير موجود.',
+  COST_CENTER_REPORT_FAILED: 'تعذر إنشاء تقرير مراكز التكلفة.',
 };
 const errorText = (error: any, fallback: string) => {
   const code = error?.code || error?.message || '';
@@ -31,6 +32,7 @@ export function OrgStructureWorkspace({ notify }: { notify: Notify }) {
   const [centers, setCenters] = useState<Row[]>([]);
   const [branchReport, setBranchReport] = useState<any>(null);
   const [pcReport, setPcReport] = useState<any>(null);
+  const [ccReport, setCcReport] = useState<any>(null);
   const [range, setRange] = useState({ from: yearStart(), to: today() });
   const [branchForm, setBranchForm] = useState({ code: '', name: '', address: '', phone: '', managerName: '', costCenterId: '' });
   const [pcForm, setPcForm] = useState({ code: '', name: '', parentId: '' });
@@ -49,13 +51,15 @@ export function OrgStructureWorkspace({ notify }: { notify: Notify }) {
       apiRequest('/api/db/finance/cost-centers').catch(() => ({ items: [] })),
       apiRequest(`/api/db/finance/reports/branches?${query}`),
       apiRequest(`/api/db/finance/reports/profit-centers?${query}`),
-    ]).then(([branchList, pcList, centerList, branchData, pcData]) => {
+      apiRequest(`/api/db/finance/reports/cost-centers?${query}`),
+    ]).then(([branchList, pcList, centerList, branchData, pcData, ccData]) => {
       if (!alive) return;
       setBranches(branchList.items || []);
       setProfitCenters(pcList.items || []);
       setCenters(centerList.items || []);
       setBranchReport(branchData);
       setPcReport(pcData);
+      setCcReport(ccData);
     }).catch((e: any) => { if (alive) setError(errorText(e, 'تعذر تحميل الفروع ومراكز الربح.')); });
     return () => { alive = false; };
   }, [reloadKey, range.from, range.to]);
@@ -137,7 +141,7 @@ export function OrgStructureWorkspace({ notify }: { notify: Notify }) {
     {error && <p className="status s4" role="alert">{error}</p>}
 
     <div className="section-head inventory-table-head">
-      <div><h3>الفروع ومراكز الربح</h3><p>أبعاد تحليلية للقيود: الفرع على مستوى القيد والسطر، ومركز الربح على مستوى السطر. التقارير تجمع الإيرادات والمصروفات من القيود المرحّلة.</p></div>
+      <div><h3>الفروع ومراكز الربح والتكلفة</h3><p>أبعاد تحليلية للقيود: الفرع على مستوى القيد والسطر، ومركز الربح ومركز التكلفة على مستوى السطر. التقارير تجمع الإيرادات والمصروفات من القيود المرحّلة.</p></div>
       <div className="workspace-tools"><button className="ghost" disabled={busy} onClick={() => setReloadKey(key => key + 1)}><RefreshCw size={14}/> تحديث</button></div>
     </div>
 
@@ -202,5 +206,6 @@ export function OrgStructureWorkspace({ notify }: { notify: Notify }) {
     </div>
     {renderReport(branchReport, 'مساهمة الفروع', 'حسب الفرع المرتبط بالقيد أو السطر')}
     {renderReport(pcReport, 'مساهمة مراكز الربح', 'حسب مركز الربح المرتبط بالسطر')}
+    {renderReport(ccReport, 'مساهمة مراكز التكلفة', 'حسب مركز التكلفة المرتبط بسطر القيد')}
   </div>;
 }

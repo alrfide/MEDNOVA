@@ -230,4 +230,34 @@ export function registerOrgStructureRoutes({ app, auth, allow, query, withTransa
       });
     } catch (error) { fail(res, error, 'PROFIT_CENTER_REPORT_FAILED'); }
   });
+
+  app.get('/api/db/finance/reports/cost-centers', ...finance, async (req, res) => {
+    const { from, to } = dateRange(String(req.query.from || ''), String(req.query.to || ''));
+    try {
+      const rows = (await query(
+        `SELECT COALESCE(cc.id::text,'unassigned') AS key,
+           COALESCE(cc.code,'—') AS code, COALESCE(cc.name,'غير مخصص') AS name,
+           COUNT(DISTINCT je.id)::int AS entry_count,
+           COALESCE(SUM(CASE WHEN ca.account_type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0)::float8 AS revenue,
+           COALESCE(SUM(CASE WHEN ca.account_type='expense' THEN jl.debit-jl.credit ELSE 0 END),0)::float8 AS expenses
+         FROM journal_entries je
+         JOIN journal_lines jl ON jl.entry_id=je.id
+         JOIN chart_accounts ca ON ca.code=jl.account_code
+         LEFT JOIN cost_centers cc ON cc.id=jl.cost_center_id
+         WHERE je.status IN ('posted','reversed')
+           AND je.entry_date >= $1::date AND je.entry_date < ($2::date + interval '1 day')
+         GROUP BY cc.id,cc.code,cc.name
+         ORDER BY name`,
+        [from, to]
+      )).rows.map(mapCenter);
+      res.json({
+        from, to, rows,
+        totals: {
+          revenue: money(rows.reduce((s, r) => s + r.revenue, 0)),
+          expenses: money(rows.reduce((s, r) => s + r.expenses, 0)),
+          net: money(rows.reduce((s, r) => s + r.net, 0)),
+        },
+      });
+    } catch (error) { fail(res, error, 'COST_CENTER_REPORT_FAILED'); }
+  });
 }

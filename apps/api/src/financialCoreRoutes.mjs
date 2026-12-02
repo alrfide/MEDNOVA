@@ -47,7 +47,7 @@ export function registerFinancialCoreRoutes({ app, auth, allow, query, withTrans
         COALESCE((SELECT SUM(jl.credit-jl.debit) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.status IN ('posted','reversed') AND jl.account_code='2000'),0) AS payables,
         COALESCE((SELECT SUM(jl.debit-jl.credit) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.status IN ('posted','reversed') AND jl.account_code='1200'),0) AS inventory,
         COALESCE((SELECT SUM(jl.credit-jl.debit) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.status IN ('posted','reversed') AND jl.account_code='4000'),0) AS revenue,
-        COALESCE((SELECT SUM(jl.debit-jl.credit) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.status IN ('posted','reversed') AND jl.account_code IN ('5000','5100')),0) AS expenses,
+        COALESCE((SELECT SUM(jl.debit-jl.credit) FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.status IN ('posted','reversed') AND jl.account_code IN ('5000','5100','5500')),0) AS expenses,
         (SELECT COUNT(*) FROM journal_entries WHERE status='draft') AS draft_entries,
         (SELECT COUNT(*) FROM accounting_periods WHERE status<>'open') AS closed_periods,
         (SELECT COUNT(*) FROM pending_journal_queue WHERE status='pending') AS pending_journals`)).rows[0];

@@ -522,12 +522,60 @@ reversals, then purges its journals, year and periods. Root
 `tests/org-structure-stage94.test.mjs` asserts the migration, posting adapter,
 routes, registrations and UI wiring.
 
+## Phase F14 — final financial completion (migration `051_inventory_write_off.sql`)
+
+- Trial balance now bounds period movement by both `from` and `to`
+  (`entry_date >= from AND entry_date < to + 1 day`), so a February-only
+  report can no longer include May journals. The equity statement inherits the
+  same fix because it builds on the trial balance.
+- New expense account `5500` «خسائر إتلاف المخزون». A batch write-off now posts
+  debit `5500` / credit `1200` at the batch's recorded `unit_cost`, inside the
+  same transaction as the stock adjustment. The journal is linked with
+  `source_type='batch_write_off'` and `source_id=batch id`, so a batch can never
+  post a second write-off. If the batch has no recorded cost (or zero), the
+  stock is still written off but no amount is invented and no journal is
+  posted. The endpoint returns `unitCost`, `writeOffValue` and `journalEntryId`.
+- `GET /finance/reports/cash-flow` is a classified statement: operating,
+  investing and financing, with opening cash, closing cash, net change,
+  per-section inflow/outflow/net, line items, a balance check and `format=csv`.
+  Cash accounts are `1000`, `1010` and `1050`; closing vouchers are excluded;
+  investing sources (`fixed_asset`, `asset_disposal`) and financing sources
+  (`dividend_declaration`, `dividend_payment`) take precedence over account
+  mapping, then revenue/expense and the known working-capital, fixed-asset and
+  equity account ranges classify the rest.
+- `GET /finance/reports/cost-centers` adds the missing analytical report beside
+  the branch and profit-center reports, grouping revenue and expense from
+  `journal_lines.cost_center_id`.
+- UI: «التدفقات النقدية» is a new tab in the closing-reports workspace with
+  opening/closing cash, the three classified sections and their line items; the
+  «الفروع ومراكز الربح» workspace now also renders «مساهمة مراكز التكلفة».
+
+Verification: live `apps/api/tests/financial-completion.test.mjs` proves a May
+journal cannot leak into a February trial balance, asserts exact operating
+(+380), investing (-200) and financing (+300) cash-flow classes while a closing
+voucher is excluded, checks the cost-center report and CSV, and writes off a
+quarantined batch at `12.5 × 4` asserting the exact `5500`/`1200` lines, the
+returned journal and zero remaining stock. Root
+`tests/financial-completion-stage95.test.mjs` asserts the migration, posting,
+routes, registrations and UI wiring.
+
 ## Verification status
 
-- Root `npm test`: 421 tests, 409 passed, 12 skipped, 0 failed.
-- `apps/api` suite: 55 tests, 55 passed, 0 failed (serial execution).
-- Migrations `045`–`050` applied locally.
-- Web and API builds succeed; `045`–`050` are registered in
+- Root static suite (`node --test tests/*.test.mjs`): 422 tests, 410 passed,
+  12 skipped (live-only), 0 failed.
+- `apps/api` suite: 56 tests, 56 passed, 0 failed (serial execution on the
+  migrated local database, including the new `financial-completion` test).
+- The legacy API tests share one long-lived development database and some use
+  absolute cash/bank balances; repeated live-test runs can leave payroll, tax
+  and payment journals that shift those absolute assertions. The 56/56 result
+  above is the F14 run on the migrated database. A blank-schema run was also
+  attempted: it fails only the order-dependent legacy tests that expect rows
+  created by earlier runs (seeded supplier/warehouse and a published generated
+  product). This is a test-isolation limitation, not a change in posting logic.
+- `financial-completion.test.mjs` passed three consecutive live runs
+  (trial-balance bounds, cash-flow classes, cost centers, write-off journal).
+- Migrations `045`–`051` applied locally.
+- Web and API builds succeed; `045`–`051` are registered in
   `apps/api/src/db/migrate.ts` in append-only order.
 - Browser-verified the «الفروع ومراكز الربح» and «الموافقات والأرباح» tabs
-  with zero console errors.
+  with zero console errors (before F14).

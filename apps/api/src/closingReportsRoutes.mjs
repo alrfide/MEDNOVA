@@ -53,15 +53,15 @@ const trialBalance = async (client, { from, to, excludeClosing }) => {
   const rows = (await client.query(
     `SELECT ca.code AS account_code,ca.name AS account_name,ca.account_type,ca.normal_balance,
        COALESCE(SUM(CASE WHEN je.entry_date < $1::date THEN jl.debit-jl.credit ELSE 0 END),0)::numeric AS opening,
-       COALESCE(SUM(CASE WHEN je.entry_date >= $1::date THEN jl.debit ELSE 0 END),0)::numeric AS debit,
-       COALESCE(SUM(CASE WHEN je.entry_date >= $1::date THEN jl.credit ELSE 0 END),0)::numeric AS credit
+       COALESCE(SUM(CASE WHEN je.entry_date >= $1::date AND je.entry_date < ($2::date + interval '1 day') THEN jl.debit ELSE 0 END),0)::numeric AS debit,
+       COALESCE(SUM(CASE WHEN je.entry_date >= $1::date AND je.entry_date < ($2::date + interval '1 day') THEN jl.credit ELSE 0 END),0)::numeric AS credit
      FROM chart_accounts ca
      LEFT JOIN journal_lines jl ON jl.account_code=ca.code
      LEFT JOIN journal_entries je ON je.id=jl.entry_id AND je.status IN ('posted','reversed') ${closingFilter}
      WHERE ca.active=true
      GROUP BY ca.code,ca.name,ca.account_type,ca.normal_balance
      ORDER BY ca.code`,
-    [from]
+    [from, to]
   )).rows;
   const items = rows.map(row => {
     const opening = money(row.opening);
@@ -156,6 +156,127 @@ const balanceSheet = async (client, asOf) => {
     assets, liabilities, equity_accounts: equityAccounts, current_period_profit: netProfit, equity,
     liabilities_and_equity: money(liabilities + equity),
     balanced: money(assets - liabilities - equity) === 0,
+  };
+};
+
+// Classified cash-flow statement. Cash accounts are 1000 cash, 1010 bank and
+// 1050 cheques in hand. For every entry that touches cash, the non-cash lines
+// mirror the cash movement (credit - debit), so each line can be classified
+// without inventing a split. Closing vouchers are excluded because they only
+// transfer revenue/expense to retained earnings and never represent a cash
+// flow; opening vouchers are classified by their counterpart like any other
+// entry.
+const CASH_ACCOUNTS = ['1000', '1010', '1050'];
+const CASH_FLOW_SECTIONS = [
+  ['operating', 'الأنشطة التشغيلية'],
+  ['investing', 'الأنشطة الاستثمارية'],
+  ['financing', 'الأنشطة التمويلية'],
+];
+const CASH_FLOW_SECTION_LABELS = Object.fromEntries(CASH_FLOW_SECTIONS);
+const OPERATING_ACCOUNTS = new Set([
+  '1100', '1150', '1200', '1205', '2000', '2050', '2100', '2150', '2160',
+  '2170', '2180', '2200', '2210', '2250',
+]);
+const INVESTING_ACCOUNTS = new Set(['1250', '1300']);
+const FINANCING_ACCOUNTS = new Set(['2260', '3000', '3100', '3200']);
+const INVESTING_SOURCES = new Set(['fixed_asset', 'asset_disposal']);
+const FINANCING_SOURCES = new Set(['dividend_declaration', 'dividend_payment']);
+
+const classifyCashFlow = (line, sourceType) => {
+  if (INVESTING_SOURCES.has(sourceType)) return 'investing';
+  if (FINANCING_SOURCES.has(sourceType)) return 'financing';
+  const code = String(line.account_code);
+  if (OPERATING_ACCOUNTS.has(code)) return 'operating';
+  if (INVESTING_ACCOUNTS.has(code)) return 'investing';
+  if (FINANCING_ACCOUNTS.has(code)) return 'financing';
+  if (line.account_type === 'revenue' || line.account_type === 'expense') return 'operating';
+  if (line.account_type === 'equity' || line.account_type === 'liability') return 'financing';
+  return 'investing';
+};
+
+const cashFlowStatement = async (client, { from, to }) => {
+  const entries = (await client.query(
+    `SELECT je.id AS entry_id,je.source_type,
+       jl.account_code,ca.name AS account_name,ca.account_type,jl.debit,jl.credit
+     FROM journal_entries je
+     JOIN journal_lines jl ON jl.entry_id=je.id
+     JOIN chart_accounts ca ON ca.code=jl.account_code
+     WHERE je.status IN ('posted','reversed')
+       AND je.voucher_type <> 'closing'
+       AND je.entry_date >= $1::date AND je.entry_date < ($2::date + interval '1 day')
+       AND EXISTS (
+         SELECT 1 FROM journal_lines c
+         WHERE c.entry_id=je.id AND c.account_code=ANY($3::text[])
+       )
+     ORDER BY je.id,ca.code,jl.line_no NULLS LAST,jl.id`,
+    [from, to, CASH_ACCOUNTS]
+  )).rows;
+
+  const groupedEntries = new Map();
+  for (const row of entries) {
+    const current = groupedEntries.get(row.entry_id) || { sourceType: row.source_type, lines: [] };
+    current.lines.push(row);
+    groupedEntries.set(row.entry_id, current);
+  }
+
+  const groupedItems = new Map();
+  for (const entry of groupedEntries.values()) {
+    for (const line of entry.lines) {
+      if (CASH_ACCOUNTS.includes(String(line.account_code))) continue;
+      const amount = money(num(line.credit) - num(line.debit));
+      if (amount === 0) continue;
+      const section = classifyCashFlow(line, entry.sourceType);
+      const code = String(line.account_code);
+      const key = `${section}|${code}|${entry.sourceType}`;
+      const item = groupedItems.get(key) || {
+        section, section_label: CASH_FLOW_SECTION_LABELS[section],
+        account_code: code, account_name: line.account_name, source_type: entry.sourceType,
+        inflow: 0, outflow: 0, amount: 0,
+      };
+      item.amount = money(item.amount + amount);
+      item.inflow = money(item.inflow + Math.max(0, amount));
+      item.outflow = money(item.outflow + Math.max(0, -amount));
+      groupedItems.set(key, item);
+    }
+  }
+
+  const sectionIndex = key => CASH_FLOW_SECTIONS.findIndex(([name]) => name === key);
+  const items = [...groupedItems.values()].sort((a, b) =>
+    sectionIndex(a.section) - sectionIndex(b.section) || a.account_code.localeCompare(b.account_code));
+
+  const sections = Object.fromEntries(CASH_FLOW_SECTIONS.map(([key, label]) => {
+    const rows = items.filter(item => item.section === key);
+    return [key, {
+      label,
+      inflow: money(rows.reduce((sum, row) => sum + row.inflow, 0)),
+      outflow: money(rows.reduce((sum, row) => sum + row.outflow, 0)),
+      net: money(rows.reduce((sum, row) => sum + row.amount, 0)),
+      items: rows,
+    }];
+  }));
+
+  const balances = (await client.query(
+    `SELECT
+       COALESCE(SUM(CASE WHEN je.entry_date < $1::date THEN jl.debit-jl.credit ELSE 0 END),0)::numeric AS opening,
+       COALESCE(SUM(jl.debit-jl.credit),0)::numeric AS closing
+     FROM journal_lines jl
+     JOIN journal_entries je ON je.id=jl.entry_id
+     WHERE jl.account_code=ANY($3::text[])
+       AND je.status IN ('posted','reversed')
+       AND je.voucher_type <> 'closing'
+       AND je.entry_date < ($2::date + interval '1 day')`,
+    [from, to, CASH_ACCOUNTS]
+  )).rows[0];
+  const opening = money(balances.opening);
+  const closing = money(balances.closing);
+  const netChange = money(closing - opening);
+  const classified = money(CASH_FLOW_SECTIONS.reduce((sum, [key]) => sum + sections[key].net, 0));
+  return {
+    from, to,
+    opening_cash: opening, closing_cash: closing, net_change: netChange,
+    operating: sections.operating, investing: sections.investing, financing: sections.financing,
+    sections, items,
+    balanced: money(classified - netChange) === 0,
   };
 };
 
@@ -262,6 +383,37 @@ export function registerClosingReportRoutes({ app, auth, allow, query }) {
       }
       res.json(report);
     } catch (error) { fail(res, error, 'EQUITY_STATEMENT_FAILED'); }
+  });
+
+  app.get('/api/db/finance/reports/cash-flow', ...finance, async (req, res) => {
+    try {
+      const range = parseRange(req.query);
+      const resolved = await resolveRange({ query }, range);
+      const report = await cashFlowStatement({ query }, { from: resolved.from, to: resolved.to });
+      if (String(req.query.format) === 'csv') {
+        const rows = [
+          { section: 'الرصيد الافتتاحي', account_code: '', account_name: 'النقدية أول الفترة', inflow: '', outflow: '', amount: report.opening_cash },
+          ...report.items.map(item => ({
+            section: item.section_label, account_code: item.account_code,
+            account_name: item.account_name, inflow: item.inflow, outflow: item.outflow, amount: item.amount,
+          })),
+          ...CASH_FLOW_SECTIONS.map(([key, label]) => ({
+            section: label, account_code: '', account_name: 'صافي التدفق',
+            inflow: report.sections[key].inflow, outflow: report.sections[key].outflow, amount: report.sections[key].net,
+          })),
+          { section: 'الرصيد الختامي', account_code: '', account_name: 'النقدية آخر الفترة', inflow: '', outflow: '', amount: report.closing_cash },
+        ];
+        return sendCsv(res, `cash-flow-${resolved.from}-${resolved.to}.csv`, [
+          { key: 'section', label: 'القسم' },
+          { key: 'account_code', label: 'رمز الحساب' },
+          { key: 'account_name', label: 'البند' },
+          { key: 'inflow', label: 'تدفق داخل' },
+          { key: 'outflow', label: 'تدفق خارج' },
+          { key: 'amount', label: 'الصافي' },
+        ], rows);
+      }
+      res.json({ ...report, year: resolved.year });
+    } catch (error) { fail(res, error, 'CASH_FLOW_FAILED'); }
   });
 
   app.get('/api/db/finance/reports/closing-summary', ...finance, async (req, res) => {

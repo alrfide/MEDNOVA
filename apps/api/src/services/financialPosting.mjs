@@ -160,6 +160,27 @@ export const salesCostJournal = x => {
   });
 };
 
+/**
+ * Inventory write-off: remove the remaining units of a quarantined/recalled
+ * batch at the batch's recorded unit cost. If the cost is missing or zero the
+ * caller must not invent a value, so no journal is produced.
+ */
+export const inventoryWriteOffJournal = x => {
+  const units = Number(x.units || 0);
+  const unitCost = Number(x.unitCost || 0);
+  const amount = round(units * unitCost);
+  if (!positive(units) || !positive(unitCost) || !positive(amount)) return null;
+  return buildJournal({
+    sourceType: 'batch_write_off', sourceId: x.batchId,
+    date: x.date || new Date().toISOString(),
+    description: `إتلاف مخزون الدفعة ${x.batchNo || x.batchId}`,
+    lines: [
+      { accountCode: '5500', debit: amount, memo: 'خسارة إتلاف مخزون' },
+      { accountCode: '1200', credit: amount, memo: 'تخفيض المخزون' },
+    ],
+  });
+};
+
 /** Customer collection: cash/bank in, receivable out. */
 export const customerPaymentJournal = x => {
   if (!positive(x.amount)) throw new Error('PAYMENT_AMOUNT_INVALID');

@@ -125,7 +125,7 @@ test('closing reports: trial balance, income statement, balance sheet and summar
     const balance = expect(await call(`/api/db/finance/reports/balance-sheet?fiscalYearId=${year.id}`, { session }), 200, 'balance sheet');
     assert.equal(balance.as_of, `${YEAR}-12-31`);
     assert.equal(balance.assets - baseBalance.assets, 700);
-    assert.equal(balance.current_period_profit, 700);
+    assert.equal(balance.current_period_profit - baseBalance.current_period_profit, 700);
     assert.equal(balance.equity - baseBalance.equity, 700);
     assert.equal(balance.balanced, true);
 

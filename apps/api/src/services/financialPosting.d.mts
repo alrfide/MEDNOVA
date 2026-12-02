@@ -13,3 +13,4 @@ export function chequeJournal(...args: any[]): any;
 export function assetAcquisitionJournal(...args: any[]): any;
 export function depreciationJournal(...args: any[]): any;
 export function assetDisposalJournal(...args: any[]): any;
+export function inventoryWriteOffJournal(...args: any[]): any;
