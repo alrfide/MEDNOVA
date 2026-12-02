@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { apiRequest } from '../api/client.mjs';
+import { CheckCircle2, Download, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { apiDownload, apiRequest } from '../api/client.mjs';
 
 type Notify = (message: string) => void;
 type Row = Record<string, any>;
@@ -23,11 +23,28 @@ const LABELS: Record<string, string> = {
   INVALID_ASSET: 'بيانات الأصل غير مكتملة.',
   INVALID_DISPOSAL: 'بيانات الاستبعاد غير صالحة.',
   INVALID_ASSET_CATEGORY: 'بيانات فئة الأصل غير صالحة.',
+  INVALID_ASSET_TRANSFER: 'بيانات نقل الأصل غير مكتملة.',
+  INVALID_ASSET_MAINTENANCE: 'بيانات صيانة الأصل غير مكتملة.',
+  ASSET_NOT_ACTIVE: 'لا يمكن نقل أصل مستبعد.',
+  ASSET_SAME_COST_CENTER: 'الأصل موجود في مركز التكلفة نفسه.',
+  COST_CENTER_UNKNOWN: 'مركز التكلفة غير موجود أو غير مفعّل.',
+  ASSET_EXPORT_FAILED: 'تعذر تصدير سجل الأصول.',
   ACCOUNTING_PERIOD_CLOSED: 'الفترة المحاسبية مقفلة — اختر تاريخاً في فترة مفتوحة.',
 };
 const errorText = (error: any, fallback: string) => {
   const code = error?.code || error?.message || '';
   return LABELS[code] || code || fallback;
+};
+
+const saveBlob = (blob: Blob, filename: string) => {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 };
 
 export function FixedAssetsWorkspace({ notify }: { notify: Notify }) {
@@ -45,6 +62,15 @@ export function FixedAssetsWorkspace({ notify }: { notify: Notify }) {
     code: '', name: '', categoryId: '', acquisitionDate: today(), cost: '',
     salvageValue: '', usefulLifeMonths: '', paymentAccountCode: '1010', notes: '',
   });
+  const [centers, setCenters] = useState<Row[]>([]);
+  const [detail, setDetail] = useState<any>(null);
+  const [transferForm, setTransferForm] = useState({
+    assetId: '', toCostCenterId: '', transferDate: today(), notes: '',
+  });
+  const [maintenanceForm, setMaintenanceForm] = useState({
+    assetId: '', maintenanceDate: today(), description: '', cost: '',
+    expenseAccountCode: '5100', paymentAccountCode: '1010',
+  });
 
   const activeCategories = useMemo(() => categories.filter(item => item.active), [categories]);
 
@@ -54,12 +80,16 @@ export function FixedAssetsWorkspace({ notify }: { notify: Notify }) {
       apiRequest('/api/db/finance/asset-categories'),
       apiRequest('/api/db/finance/fixed-assets'),
       apiRequest('/api/db/finance/depreciation/runs'),
-    ]).then(([cat, list, runList]) => {
+      apiRequest('/api/db/finance/cost-centers').catch(() => ({ items: [] })),
+    ]).then(([cat, list, runList, centerList]) => {
       if (!alive) return;
       setCategories(cat.items || []);
       setAssets(list.items || []);
       setRuns(runList.items || []);
+      setCenters((centerList.items || []).filter((center: Row) => center.active));
       setAssetForm(previous => previous.categoryId ? previous : { ...previous, categoryId: cat.items?.[0]?.id || '' });
+      setTransferForm(previous => previous.assetId ? previous : { ...previous, assetId: list.items?.[0]?.id || '' });
+      setMaintenanceForm(previous => previous.assetId ? previous : { ...previous, assetId: list.items?.[0]?.id || '' });
     }).catch((e: any) => { if (alive) setError(errorText(e, 'تعذر تحميل الأصول الثابتة.')); });
     return () => { alive = false; };
   }, [reloadKey]);
@@ -74,6 +104,57 @@ export function FixedAssetsWorkspace({ notify }: { notify: Notify }) {
       setError(errorText(e, 'فشل تنفيذ العملية.'));
     } finally { setBusy(false); }
   };
+
+  const openDetail = async (asset: Row) => {
+    setError('');
+    try {
+      const result = await apiRequest(`/api/db/finance/fixed-assets/${asset.id}`);
+      setDetail(result);
+    } catch (e: any) {
+      setError(errorText(e, 'تعذر تحميل تفاصيل الأصل.'));
+    }
+  };
+
+  const transferAsset = () => {
+    if (!transferForm.assetId || !transferForm.toCostCenterId) {
+      setError('اختر الأصل ومركز التكلفة الوجهة.'); return;
+    }
+    return run(async () => {
+      await apiRequest(`/api/db/finance/fixed-assets/${transferForm.assetId}/transfer`, {
+        method: 'POST', body: {
+          toCostCenterId: transferForm.toCostCenterId,
+          transferDate: transferForm.transferDate,
+          notes: transferForm.notes || undefined,
+        },
+      });
+      setTransferForm({ ...transferForm, toCostCenterId: '', notes: '' });
+      setDetail(null);
+    }, 'تم نقل الأصل إلى مركز التكلفة الجديد');
+  };
+
+  const addMaintenance = () => {
+    if (!maintenanceForm.assetId || maintenanceForm.description.trim().length < 2 || !(Number(maintenanceForm.cost) > 0)) {
+      setError('اختر الأصل وأدخل وصف الصيانة وتكلفتها.'); return;
+    }
+    return run(async () => {
+      await apiRequest(`/api/db/finance/fixed-assets/${maintenanceForm.assetId}/maintenance`, {
+        method: 'POST', body: {
+          maintenanceDate: maintenanceForm.maintenanceDate,
+          description: maintenanceForm.description.trim(),
+          cost: Number(maintenanceForm.cost),
+          expenseAccountCode: maintenanceForm.expenseAccountCode,
+          paymentAccountCode: maintenanceForm.paymentAccountCode,
+        },
+      });
+      setMaintenanceForm({ ...maintenanceForm, description: '', cost: '' });
+      setDetail(null);
+    }, 'تم تسجيل الصيانة وترحيل قيد المصروف');
+  };
+
+  const exportRegister = () => run(async () => {
+    const blob = await apiDownload('/api/db/finance/fixed-assets/export.csv');
+    saveBlob(blob, 'fixed-assets-register.csv');
+  }, 'تم تنزيل سجل الأصول');
 
   const createCategory = () => run(async () => {
     if (!categoryForm.code.trim() || !categoryForm.name.trim()) throw new Error('أدخل رمز الفئة واسمها.');
@@ -168,7 +249,10 @@ export function FixedAssetsWorkspace({ notify }: { notify: Notify }) {
     </div>
 
     <div className="section-head inventory-table-head"><div><h3>الأصول ({assets.length})</h3></div>
-      <div className="workspace-tools"><button className="ghost" disabled={busy} onClick={() => setReloadKey(key => key + 1)}><RefreshCw size={14}/> تحديث</button></div>
+      <div className="workspace-tools">
+        <button className="ghost" disabled={busy} onClick={() => void exportRegister()}><Download size={14}/> تصدير CSV</button>
+        <button className="ghost" disabled={busy} onClick={() => setReloadKey(key => key + 1)}><RefreshCw size={14}/> تحديث</button>
+      </div>
     </div>
     <div className="table-wrap"><table><thead><tr><th>الرمز</th><th>الأصل</th><th>الفئة</th><th>التكلفة</th><th>مجمع الإهلاك</th><th>القيمة الدفترية</th><th>إهلاك شهري</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>
       {assets.length === 0 ? <tr><td colSpan={9}>لا توجد أصول مسجلة.</td></tr> : assets.map(asset => <tr key={asset.id}>
@@ -178,9 +262,75 @@ export function FixedAssetsWorkspace({ notify }: { notify: Notify }) {
         <td className="cat-num"><b>{money(asset.net_book_value)}</b></td>
         <td className="cat-num">{money(asset.monthly_depreciation)}</td>
         <td>{asset.status === 'active' ? <span className="badge">نشط</span> : <span className="badge">مستبعد</span>}</td>
-        <td>{asset.status === 'active' && <button className="ghost" disabled={busy} onClick={() => void dispose(asset)}><Trash2 size={14}/> استبعاد</button>}</td>
+        <td className="workspace-tools">
+          <button className="ghost" disabled={busy} onClick={() => void openDetail(asset)}>تفاصيل</button>
+          {asset.status === 'active' && <button className="ghost" disabled={busy} onClick={() => void dispose(asset)}><Trash2 size={14}/> استبعاد</button>}
+        </td>
       </tr>)}
     </tbody></table></div>
+
+    <div className="section-head inventory-table-head" style={{ marginTop: 12 }}><div><h3>نقل بين مراكز التكلفة</h3><p>النقل يحدّث مركز تكلفة الأصل ويحفظ سجل الحركة دون قيد محاسبي.</p></div></div>
+    <div className="inventory-form purchase-form">
+      <label>الأصل<select value={transferForm.assetId} onChange={e => setTransferForm({ ...transferForm, assetId: e.target.value })}>
+        <option value="">اختر أصلاً</option>
+        {assets.filter(asset => asset.status === 'active').map(asset => <option key={asset.id} value={asset.id}>{asset.code} — {asset.name}</option>)}
+      </select></label>
+      <label>إلى مركز التكلفة<select value={transferForm.toCostCenterId} onChange={e => setTransferForm({ ...transferForm, toCostCenterId: e.target.value })}>
+        <option value="">اختر مركزاً</option>
+        {centers.map(center => <option key={center.id} value={center.id}>{center.code} — {center.name}</option>)}
+      </select></label>
+      <label>تاريخ النقل<input type="date" value={transferForm.transferDate} onChange={e => setTransferForm({ ...transferForm, transferDate: e.target.value })}/></label>
+      <label>ملاحظات<input value={transferForm.notes} onChange={e => setTransferForm({ ...transferForm, notes: e.target.value })}/></label>
+      <button className="primary" disabled={busy} onClick={() => void transferAsset()}>نقل الأصل</button>
+    </div>
+
+    <div className="section-head inventory-table-head" style={{ marginTop: 12 }}><div><h3>صيانة أصل</h3><p>تُقيَّد التكلفة مصروفاً على 5100 أو الحساب المختار مقابل البنك/الصندوق.</p></div></div>
+    <div className="inventory-form purchase-form">
+      <label>الأصل<select value={maintenanceForm.assetId} onChange={e => setMaintenanceForm({ ...maintenanceForm, assetId: e.target.value })}>
+        <option value="">اختر أصلاً</option>
+        {assets.map(asset => <option key={asset.id} value={asset.id}>{asset.code} — {asset.name}</option>)}
+      </select></label>
+      <label>التاريخ<input type="date" value={maintenanceForm.maintenanceDate} onChange={e => setMaintenanceForm({ ...maintenanceForm, maintenanceDate: e.target.value })}/></label>
+      <label>الوصف<input value={maintenanceForm.description} onChange={e => setMaintenanceForm({ ...maintenanceForm, description: e.target.value })}/></label>
+      <label>التكلفة<input type="number" min="0" step="0.01" value={maintenanceForm.cost} onChange={e => setMaintenanceForm({ ...maintenanceForm, cost: e.target.value })}/></label>
+      <label>حساب المصروف<select value={maintenanceForm.expenseAccountCode} onChange={e => setMaintenanceForm({ ...maintenanceForm, expenseAccountCode: e.target.value })}>
+        <option value="5100">مصروفات تشغيلية 5100</option><option value="5300">إهلاك 5300</option>
+      </select></label>
+      <label>الدفع من<select value={maintenanceForm.paymentAccountCode} onChange={e => setMaintenanceForm({ ...maintenanceForm, paymentAccountCode: e.target.value })}>
+        <option value="1010">البنك 1010</option><option value="1000">الصندوق 1000</option>
+      </select></label>
+      <button className="primary" disabled={busy} onClick={() => void addMaintenance()}><Plus size={14}/> تسجيل صيانة</button>
+    </div>
+
+    {detail && <div style={{ marginTop: 12 }}>
+      <div className="section-head inventory-table-head">
+        <div><h3>تفاصيل {detail.item.code} — {detail.item.name}</h3>
+          <p>التكلفة {money(detail.item.cost)} • مجمع الإهلاك {money(detail.item.accumulated_depreciation)} • القيمة الدفترية {money(detail.item.net_book_value)}</p>
+        </div>
+        <div className="workspace-tools"><button className="ghost" onClick={() => setDetail(null)}>إغلاق</button></div>
+      </div>
+      <div className="table-wrap"><table>
+        <thead><tr><th>التاريخ</th><th>من</th><th>إلى</th><th>ملاحظات</th></tr></thead>
+        <tbody>
+          {(detail.transfers || []).length === 0 ? <tr><td colSpan={4}>لا توجد عمليات نقل.</td></tr>
+            : detail.transfers.map((transfer: Row) => <tr key={transfer.id}>
+              <td>{day(transfer.transfer_date)}</td>
+              <td>{transfer.from_center_name || '—'}</td><td>{transfer.to_center_name || '—'}</td>
+              <td>{transfer.notes || '—'}</td>
+            </tr>)}
+        </tbody>
+      </table></div>
+      <div className="table-wrap" style={{ marginTop: 8 }}><table>
+        <thead><tr><th>الصيانة</th><th>الوصف</th><th>التكلفة</th><th>حساب المصروف</th></tr></thead>
+        <tbody>
+          {(detail.maintenance || []).length === 0 ? <tr><td colSpan={4}>لا توجد عمليات صيانة.</td></tr>
+            : detail.maintenance.map((row: Row) => <tr key={row.id}>
+              <td>{day(row.maintenance_date)}</td><td>{row.description}</td>
+              <td className="cat-num">{money(row.cost)}</td><td>{row.expense_account_code}</td>
+            </tr>)}
+        </tbody>
+      </table></div>
+    </div>}
 
     <div className="section-head inventory-table-head"><div><h3>الإهلاك الشهري</h3><p>قسط ثابت = (التكلفة − القيمة التخريدية) ÷ العمر الإشهري، ولا يتجاوز المتبقي القابل للإهلاك.</p></div></div>
     <div className="inventory-form purchase-form">

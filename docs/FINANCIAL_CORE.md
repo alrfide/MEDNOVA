@@ -436,10 +436,59 @@ with two invoices and payments, asserts list balances, full and mid-period
 statements (opening/running/closing), the CSV headers and the equity/trial CSV
 endpoints, and removes everything it creates.
 
+## Phase F12 — advanced payroll, asset movement and withholding tax (migration `049_advanced_payroll_assets_wht.sql`)
+
+- New accounts: `1150` employee advances, `2180` end-of-service provision,
+  `2250` withholding tax payable, `5250` employer social insurance expense and
+  `5260` end-of-service expense.
+- `payroll_settings` is a single row holding the employee social rate, employer
+  social rate and end-of-service rate (all default `0`, so existing payroll
+  behaviour is unchanged until an accountant sets them).
+- `employee_loans` records advances with a sequenced `loan_no`, principal,
+  monthly installment, remaining balance and status (`active|settled|cancelled`).
+  Disbursement posts debit `1150` / credit bank or cash. `employee_loan_installments`
+  records each payroll deduction (or manual repayment) and the journal that
+  produced it.
+- Payroll runs now compute the employee social share from the rate when no
+  manual amount is supplied, auto-apply active loan installments (capped at the
+  remaining balance and at available pay), and accrue employer social insurance
+  and end-of-service. Approval posts:
+  debit `5200` gross + `5250` employer social + `5260` end-of-service;
+  credit `2150` net, `2160` employee + employer social, `2210` income tax,
+  `2170` other deductions, `2180` end-of-service provision and `1150` loan
+  installments. Loan balances move only after the journal posts, inside the same
+  transaction, so a failed run never consumes an advance.
+- Payslips: `GET /finance/payroll-runs/:id/payslips/:lineId` returns the full
+  breakdown, employer contributions and year-to-date totals; the payroll tab
+  renders it in a printable panel.
+- Assets: `asset_transfers` moves an asset between cost centers and keeps the
+  movement history; `asset_maintenance` posts maintenance expense (`5100` by
+  default) against bank/cash. `GET /finance/fixed-assets/export.csv` exports the
+  asset register with cost, accumulated depreciation, net book value and center.
+- Withholding tax: `withholding_tax_codes` are admin-defined rates (no rate is
+  invented), `supplier_tax_profiles` stores the tax number, default code and
+  exemption flag, `wht_certificates` follows draft → posted → cancelled, and
+  `wht_remittances` groups posted certificates per period into draft → paid.
+  Posting a certificate debits payables `2000` and credits `2250`; remittance
+  debits `2250` against bank/cash. Certificates linked to an invoice are capped
+  at the invoice's remaining balance after earlier certificates, and a remitted
+  certificate cannot be cancelled.
+- UI: payroll gains settings, employee advances and printable payslips; fixed
+  assets gains transfers, maintenance and CSV export; new «الضريبة المستقطعة»
+  finance tab covers codes, certificates, the per-supplier report/CSV and
+  remittances.
+
+Verification: live `apps/api/tests/advanced-finance.test.mjs` exercises the loan
+journal, automatic social/loan/employer/EOS payroll math and exact approval
+lines, the payslip and YTD totals, payment, asset transfer/maintenance and CSV,
+and the full WHT lifecycle including a posted-certificate reversal, invoice
+over-withholding guard, report totals, remittance payment and post-remittance
+guards. It resets payroll settings and removes everything it creates.
+
 ## Verification status
 
-- Root `npm test`: 419 tests, 407 passed, 12 skipped, 0 failed.
-- `apps/api` suite: 53 tests, 53 passed, 0 failed (serial execution).
-- Migrations `045`–`048` applied locally.
-- Web and API builds succeed; `045`–`048` are registered in
+- Root `npm test`: 420 tests, 408 passed, 12 skipped, 0 failed.
+- `apps/api` suite: 54 tests, 54 passed, 0 failed (serial execution).
+- Migrations `045`–`049` applied locally.
+- Web and API builds succeed; `045`–`049` are registered in
   `apps/api/src/db/migrate.ts` in append-only order.

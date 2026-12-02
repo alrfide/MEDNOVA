@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { postJournal } from './db/financialAdapter.js';
-import { assetAcquisitionJournal, assetDisposalJournal, depreciationJournal } from './services/financialPosting.mjs';
+import { buildJournal, assetAcquisitionJournal, assetDisposalJournal, depreciationJournal } from './services/financialPosting.mjs';
+import { sendCsv } from './services/csvExport.mjs';
 
 const num = value => Number(value || 0);
 const money = value => Math.round((num(value) + Number.EPSILON) * 100) / 100;
@@ -112,6 +113,49 @@ export function registerFixedAssetRoutes({ app, auth, allow, query, withTransact
     } catch (error) { fail(res, error, 'ASSETS_QUERY_FAILED'); }
   });
 
+  app.get('/api/db/finance/fixed-assets/export.csv', ...finance, async (req, res) => {
+    try {
+      const values = [];
+      const where = [];
+      if (req.query.status && ['active', 'disposed'].includes(String(req.query.status))) {
+        values.push(String(req.query.status));
+        where.push(`a.status=$${values.length}`);
+      }
+      const rows = (await query(
+        `SELECT a.code,a.name,c.name AS category_name,a.acquisition_date,
+           a.cost::float8 AS cost,a.accumulated_depreciation::float8 AS accumulated,
+           (a.cost-a.accumulated_depreciation)::float8 AS net_book_value,
+           a.useful_life_months,a.status,COALESCE(cc.name,'') AS cost_center_name
+         FROM fixed_assets a
+         JOIN fixed_asset_categories c ON c.id=a.category_id
+         LEFT JOIN cost_centers cc ON cc.id=a.cost_center_id
+         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+         ORDER BY a.code`, values
+      )).rows.map(row => ({
+        ...row,
+        acquisition_date: row.acquisition_date instanceof Date
+          ? row.acquisition_date.toISOString().slice(0, 10)
+          : String(row.acquisition_date || '').slice(0, 10),
+        cost: money(row.cost),
+        accumulated: money(row.accumulated),
+        net_book_value: money(row.net_book_value),
+        status: row.status === 'active' ? 'نشط' : 'مستبعد',
+      }));
+      sendCsv(res, 'fixed-assets-register.csv', [
+        { key: 'code', label: 'الرمز' },
+        { key: 'name', label: 'الأصل' },
+        { key: 'category_name', label: 'الفئة' },
+        { key: 'acquisition_date', label: 'تاريخ الاقتناء' },
+        { key: 'cost', label: 'التكلفة' },
+        { key: 'accumulated', label: 'مجمع الإهلاك' },
+        { key: 'net_book_value', label: 'القيمة الدفترية' },
+        { key: 'useful_life_months', label: 'العمر (شهور)' },
+        { key: 'status', label: 'الحالة' },
+        { key: 'cost_center_name', label: 'مركز التكلفة' },
+      ], rows);
+    } catch (error) { fail(res, error, 'ASSET_EXPORT_FAILED'); }
+  });
+
   app.get('/api/db/finance/fixed-assets/:id', ...finance, async (req, res) => {
     if (!uuid.safeParse(req.params.id).success) return res.status(400).json({ error: 'INVALID_ASSET_ID' });
     try {
@@ -126,7 +170,17 @@ export function registerFixedAssetRoutes({ app, auth, allow, query, withTransact
          WHERE l.asset_id=$1 ORDER BY r.fiscal_year,r.period_month`, [asset.id]
       )).rows.map(row => ({ ...row, amount: money(row.amount), accumulated_after: money(row.accumulated_after) }));
       const disposal = (await query('SELECT * FROM asset_disposals WHERE asset_id=$1', [asset.id])).rows[0] || null;
-      res.json({ item: mapAsset(asset), history, disposal });
+      const transfers = (await query(
+        `SELECT t.*,cf.name AS from_center_name,ct.name AS to_center_name
+         FROM asset_transfers t
+         LEFT JOIN cost_centers cf ON cf.id=t.from_cost_center_id
+         LEFT JOIN cost_centers ct ON ct.id=t.to_cost_center_id
+         WHERE t.asset_id=$1 ORDER BY t.transfer_date DESC,t.created_at DESC`, [asset.id]
+      )).rows;
+      const maintenance = (await query(
+        `SELECT * FROM asset_maintenance WHERE asset_id=$1 ORDER BY maintenance_date DESC,created_at DESC`, [asset.id]
+      )).rows.map(row => ({ ...row, cost: money(row.cost) }));
+      res.json({ item: mapAsset(asset), history, disposal, transfers, maintenance });
     } catch (error) { fail(res, error, 'ASSET_QUERY_FAILED'); }
   });
 
@@ -219,6 +273,83 @@ export function registerFixedAssetRoutes({ app, auth, allow, query, withTransact
       });
       res.status(201).json({ item: result });
     } catch (error) { fail(res, error, 'ASSET_DISPOSAL_FAILED'); }
+  });
+
+  app.post('/api/db/finance/fixed-assets/:id/transfer', ...finance, async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return res.status(400).json({ error: 'INVALID_ASSET_ID' });
+    const parsed = z.object({
+      toCostCenterId: uuid,
+      transferDate: isoDate,
+      notes: z.string().trim().max(500).optional(),
+    }).strict().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'INVALID_ASSET_TRANSFER' });
+    try {
+      const result = await withTransaction(async client => {
+        const asset = (await client.query('SELECT * FROM fixed_assets WHERE id=$1 FOR UPDATE', [String(req.params.id)])).rows[0];
+        if (!asset) throw Object.assign(new Error('ASSET_NOT_FOUND'), { status: 404 });
+        if (asset.status !== 'active') throw Object.assign(new Error('ASSET_NOT_ACTIVE'), { status: 409 });
+        if (asset.cost_center_id === parsed.data.toCostCenterId) {
+          throw Object.assign(new Error('ASSET_SAME_COST_CENTER'), { status: 400 });
+        }
+        const center = (await client.query('SELECT * FROM cost_centers WHERE id=$1 AND active=true',
+          [parsed.data.toCostCenterId])).rows[0];
+        if (!center) throw Object.assign(new Error('COST_CENTER_UNKNOWN'), { status: 400 });
+        const transfer = (await client.query(
+          `INSERT INTO asset_transfers(asset_id,from_cost_center_id,to_cost_center_id,transfer_date,notes,created_by)
+           VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,
+          [asset.id, asset.cost_center_id, center.id, parsed.data.transferDate, parsed.data.notes || null, String(req.user.sub)]
+        )).rows[0];
+        await client.query('UPDATE fixed_assets SET cost_center_id=$2,updated_at=now() WHERE id=$1', [asset.id, center.id]);
+        await audit(client, req.user.sub, 'fixed_asset_transferred', 'fixed_asset', asset.id, {
+          transferId: transfer.id, fromCostCenterId: asset.cost_center_id, toCostCenterId: center.id,
+        });
+        return { ...transfer, to_center_name: center.name };
+      });
+      res.status(201).json({ item: result });
+    } catch (error) { fail(res, error, 'ASSET_TRANSFER_FAILED'); }
+  });
+
+  app.post('/api/db/finance/fixed-assets/:id/maintenance', ...finance, async (req, res) => {
+    if (!uuid.safeParse(req.params.id).success) return res.status(400).json({ error: 'INVALID_ASSET_ID' });
+    const parsed = z.object({
+      maintenanceDate: isoDate,
+      description: z.string().trim().min(2).max(300),
+      cost: z.number().positive(),
+      expenseAccountCode: z.string().regex(/^\d{2,10}$/).default('5100'),
+      paymentAccountCode: z.string().regex(/^\d{2,10}$/).default('1010'),
+    }).strict().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'INVALID_ASSET_MAINTENANCE' });
+    try {
+      const result = await withTransaction(async client => {
+        const asset = (await client.query('SELECT * FROM fixed_assets WHERE id=$1 FOR UPDATE', [String(req.params.id)])).rows[0];
+        if (!asset) throw Object.assign(new Error('ASSET_NOT_FOUND'), { status: 404 });
+        const cost = money(parsed.data.cost);
+        const item = (await client.query(
+          `INSERT INTO asset_maintenance(asset_id,maintenance_date,description,cost,expense_account_code,payment_account_code,created_by)
+           VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+          [asset.id, parsed.data.maintenanceDate, parsed.data.description, cost,
+            parsed.data.expenseAccountCode, parsed.data.paymentAccountCode, String(req.user.sub)]
+        )).rows[0];
+        const journal = buildJournal({
+          sourceType: 'asset_maintenance', sourceId: item.id, date: parsed.data.maintenanceDate,
+          description: `صيانة أصل ${asset.code} — ${parsed.data.description}`,
+          voucherType: 'auto',
+          lines: [
+            { accountCode: parsed.data.expenseAccountCode, debit: cost, memo: 'مصروف صيانة' },
+            { accountCode: parsed.data.paymentAccountCode, credit: cost, memo: 'سداد صيانة' },
+          ],
+        });
+        const posted = await postJournal(client, journal, String(req.user.sub));
+        const saved = (await client.query(
+          'UPDATE asset_maintenance SET journal_entry_id=$2 WHERE id=$1 RETURNING *', [item.id, posted.id]
+        )).rows[0];
+        await audit(client, req.user.sub, 'fixed_asset_maintenance', 'fixed_asset', asset.id, {
+          maintenanceId: item.id, cost, journalEntryId: posted.id,
+        });
+        return { ...saved, cost: money(saved.cost) };
+      });
+      res.status(201).json({ item: result });
+    } catch (error) { fail(res, error, 'ASSET_MAINTENANCE_FAILED'); }
   });
 
   // -------------------------------------------------------------------------
