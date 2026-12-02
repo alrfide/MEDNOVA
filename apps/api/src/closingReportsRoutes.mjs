@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sendCsv } from './services/csvExport.mjs';
 
 const num = value => Number(value || 0);
 const money = value => Math.round((num(value) + Number.EPSILON) * 100) / 100;
@@ -168,6 +169,18 @@ export function registerClosingReportRoutes({ app, auth, allow, query }) {
       const report = await trialBalance({ query }, {
         from: resolved.from, to: resolved.to, excludeClosing: req.query.excludeClosing === 'true',
       });
+      if (String(req.query.format) === 'csv') {
+        return sendCsv(res, `trial-balance-${resolved.from}-${resolved.to}.csv`, [
+          { key: 'account_code', label: 'رمز الحساب' },
+          { key: 'account_name', label: 'اسم الحساب' },
+          { key: 'account_type', label: 'النوع' },
+          { key: 'opening', label: 'رصيد افتتاحي' },
+          { key: 'debit', label: 'مدين' },
+          { key: 'credit', label: 'دائن' },
+          { key: 'closing_debit', label: 'رصيد مدين' },
+          { key: 'closing_credit', label: 'رصيد دائن' },
+        ], report.items);
+      }
       res.json({ ...report, from: resolved.from, to: resolved.to, year: resolved.year, exclude_closing: req.query.excludeClosing === 'true' });
     } catch (error) { fail(res, error, 'TRIAL_BALANCE_FAILED'); }
   });
@@ -177,6 +190,19 @@ export function registerClosingReportRoutes({ app, auth, allow, query }) {
       const range = parseRange(req.query);
       const resolved = await resolveRange({ query }, range);
       const report = await incomeStatement({ query }, { from: resolved.from, to: resolved.to });
+      if (String(req.query.format) === 'csv') {
+        return sendCsv(res, `income-statement-${resolved.from}-${resolved.to}.csv`, [
+          { key: 'account_code', label: 'رمز الحساب' },
+          { key: 'account_name', label: 'اسم الحساب' },
+          { key: 'account_type', label: 'النوع' },
+          { key: 'amount', label: 'المبلغ' },
+        ], [
+          ...report.items,
+          { account_code: '', account_name: 'إجمالي الإيرادات', account_type: 'revenue', amount: report.revenue },
+          { account_code: '', account_name: 'إجمالي المصروفات', account_type: 'expense', amount: report.expenses },
+          { account_code: '', account_name: 'صافي الربح', account_type: 'net', amount: report.net_profit },
+        ]);
+      }
       res.json({ ...report, from: resolved.from, to: resolved.to, year: resolved.year });
     } catch (error) { fail(res, error, 'INCOME_STATEMENT_FAILED'); }
   });
@@ -188,8 +214,54 @@ export function registerClosingReportRoutes({ app, auth, allow, query }) {
       const asOf = req.query.asOf && isoDate.safeParse(String(req.query.asOf)).success
         ? String(req.query.asOf) : resolved.to;
       const report = await balanceSheet({ query }, asOf);
+      if (String(req.query.format) === 'csv') {
+        return sendCsv(res, `balance-sheet-${asOf}.csv`, [
+          { key: 'account_code', label: 'رمز الحساب' },
+          { key: 'account_name', label: 'اسم الحساب' },
+          { key: 'account_type', label: 'النوع' },
+          { key: 'balance', label: 'الرصيد' },
+        ], [
+          ...report.items,
+          { account_code: '', account_name: 'إجمالي الأصول', account_type: 'asset', balance: report.assets },
+          { account_code: '', account_name: 'إجمالي الالتزامات', account_type: 'liability', balance: report.liabilities },
+          { account_code: '', account_name: 'إجمالي حقوق الملكية', account_type: 'equity', balance: report.equity },
+        ]);
+      }
       res.json({ ...report, year: resolved.year });
     } catch (error) { fail(res, error, 'BALANCE_SHEET_FAILED'); }
+  });
+
+  app.get('/api/db/finance/reports/equity-statement', ...finance, async (req, res) => {
+    try {
+      const range = parseRange(req.query);
+      const resolved = await resolveRange({ query }, range);
+      const trial = await trialBalance({ query }, { from: resolved.from, to: resolved.to, excludeClosing: false });
+      const statement = await incomeStatement({ query }, { from: resolved.from, to: resolved.to });
+      const items = trial.items.filter(row => row.account_type === 'equity');
+      const equityAccounts = money(items.reduce((sum, row) => sum + row.closing_credit - row.closing_debit, 0));
+      const report = {
+        from: resolved.from, to: resolved.to, year: resolved.year,
+        items,
+        equity_accounts: equityAccounts,
+        current_period_profit: statement.net_profit,
+        total_equity: money(equityAccounts + statement.net_profit),
+      };
+      if (String(req.query.format) === 'csv') {
+        return sendCsv(res, `equity-statement-${resolved.from}-${resolved.to}.csv`, [
+          { key: 'account_code', label: 'رمز الحساب' },
+          { key: 'account_name', label: 'اسم الحساب' },
+          { key: 'opening', label: 'رصيد افتتاحي' },
+          { key: 'debit', label: 'مدين' },
+          { key: 'credit', label: 'دائن' },
+          { key: 'closing_credit', label: 'رصيد دائن' },
+        ], [
+          ...items,
+          { account_code: '', account_name: 'أرباح الفترة الحالية', opening: 0, debit: 0, credit: 0, closing_credit: statement.net_profit },
+          { account_code: '', account_name: 'إجمالي حقوق الملكية', opening: 0, debit: 0, credit: 0, closing_credit: report.total_equity },
+        ]);
+      }
+      res.json(report);
+    } catch (error) { fail(res, error, 'EQUITY_STATEMENT_FAILED'); }
   });
 
   app.get('/api/db/finance/reports/closing-summary', ...finance, async (req, res) => {

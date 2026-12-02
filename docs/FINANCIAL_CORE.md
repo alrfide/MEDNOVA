@@ -410,10 +410,36 @@ receivable at 500, revalues at 600 to a 10,000 gain with exact journal lines,
 checks the duplicate guard, the zero-delta preview, the stored old/new rates,
 the mirrored reversal and a fresh run after reversal.
 
+## Phase F11 — party subledgers, equity statement and export (no migration)
+
+- `GET /finance/parties?type=customer|supplier` lists parties that have
+  non-void invoices of the matching type with invoice count, invoiced, paid and
+  outstanding balance.
+- `GET /finance/parties/:id/statement` builds a running statement: the opening
+  balance from invoices and approved payments before `from`, the invoice and
+  payment movements inside the range, per-line running balance, totals and the
+  closing balance. `format=csv` returns the same statement as UTF-8 CSV.
+- `GET /finance/reports/equity-statement` combines equity accounts with the
+  current-period profit into total equity; the existing trial balance, income
+  statement and balance sheet also accept `format=csv`.
+- CSV writing lives in `services/csvExport.mjs`: quoted cells, CRLF rows and a
+  UTF-8 BOM so Excel renders Arabic correctly.
+- UI: «كشوفات الأطراف والتصدير» tab with the party list, a printable statement,
+  CSV download for the statement and every closing report, and an equity
+  statement view. `@media print` styles isolate `.print-area` for printing.
+- Reversal date fix: `reverseJournal` now defaults to the original entry's date
+  instead of "now", so a reversal no longer drifts into the next day after
+  local midnight and same-day statements net to zero.
+
+Verification: live `apps/api/tests/party-statements.test.mjs` creates a supplier
+with two invoices and payments, asserts list balances, full and mid-period
+statements (opening/running/closing), the CSV headers and the equity/trial CSV
+endpoints, and removes everything it creates.
+
 ## Verification status
 
-- Root `npm test`: 418 tests, 406 passed, 12 skipped, 0 failed.
-- `apps/api` suite: 52 tests, 52 passed, 0 failed (serial execution).
+- Root `npm test`: 419 tests, 407 passed, 12 skipped, 0 failed.
+- `apps/api` suite: 53 tests, 53 passed, 0 failed (serial execution).
 - Migrations `045`–`048` applied locally.
 - Web and API builds succeed; `045`–`048` are registered in
   `apps/api/src/db/migrate.ts` in append-only order.

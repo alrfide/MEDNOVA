@@ -1,0 +1,1 @@
+export function registerPartyRoutes(deps: { app: any; auth: any; allow: any; query: any }): void;

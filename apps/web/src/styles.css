@@ -76,3 +76,6 @@
 .permission-actions .primary{min-width:160px}
 @media(max-width:760px){.permission-grid{grid-template-columns:1fr}.permission-actions{flex-wrap:wrap}}
 @media(max-width:760px){.impersonation-banner{align-items:flex-start;flex-wrap:wrap;padding:10px 12px}.impersonation-banner>div{flex-basis:calc(100% - 30px)}.account-switch-panel{padding:16px}.account-switch-row{flex-wrap:wrap}.account-switch-meta{flex-basis:calc(100% - 50px)}.account-switch-go{margin-right:auto}}
+
+/* Finance print view (F11) */
+@media print{body *{visibility:hidden}.print-area,.print-area *{visibility:visible}.print-area{position:absolute;inset:0;width:100%;padding:14px;background:#fff}.print-area .workspace-tools,.print-area button{display:none}.print-area table{width:100%;border-collapse:collapse}.print-area th,.print-area td{border:1px solid #b9c8d2;padding:5px 7px;font-size:11px}}

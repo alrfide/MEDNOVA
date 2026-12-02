@@ -98,7 +98,10 @@ export const reverseJournal = async (client: any, { entryId, actorId, reason, da
   if (original.reversed_by) throw Object.assign(new Error('JOURNAL_ALREADY_REVERSED'), { status: 409 });
   if (!reason || !String(reason).trim()) throw Object.assign(new Error('REVERSAL_REASON_REQUIRED'), { status: 400 });
 
-  const reversalDate = date || new Date().toISOString();
+  // Default to the original entry's date: a reversal belongs to the same
+  // accounting day as the entry it cancels, and using "now" made the reversal
+  // drift a day after local midnight (UTC+3) and fall outside same-day reports.
+  const reversalDate = date || original.entry_date || new Date().toISOString();
   const period = await resolvePeriod(client, reversalDate);
   if (period && period.status !== 'open') {
     throw Object.assign(new Error('ACCOUNTING_PERIOD_CLOSED'), { status: 409 });
