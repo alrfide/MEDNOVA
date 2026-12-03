@@ -146,8 +146,16 @@ const balanceSheet = async (client, asOf) => {
   const assets = total('asset');
   const liabilities = total('liability');
   const equityAccounts = total('equity');
-  const revenue = total('revenue');
-  const expenses = total('expense');
+  // Revenue and expense signs come from the account type, not normal_balance:
+  // a contra-revenue account (debit normal) must reduce revenue, and a
+  // contra-expense account (credit normal) must reduce expenses. Using
+  // normal_balance here would drop the contra balance from the balance sheet
+  // and leave assets != liabilities + equity.
+  const netByType = type => money(rows
+    .filter(row => row.account_type === type)
+    .reduce((sum, row) => sum + Number(row.net_debit || 0), 0));
+  const revenue = money(-netByType('revenue'));
+  const expenses = netByType('expense');
   const netProfit = money(revenue - expenses);
   const equity = money(equityAccounts + netProfit);
   return {

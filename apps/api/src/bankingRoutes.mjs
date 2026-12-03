@@ -316,7 +316,7 @@ export function registerBankingRoutes({ app, auth, allow, query, withTransaction
         const book = (await client.query(
           `SELECT COALESCE(SUM(jl.debit-jl.credit),0)::numeric AS balance FROM journal_lines jl
            JOIN journal_entries je ON je.id=jl.entry_id
-           WHERE je.status IN ('posted','reversed') AND jl.account_code=$1 AND je.entry_date <= $2::date`,
+           WHERE je.status IN ('posted','reversed') AND jl.account_code=$1 AND je.entry_date < ($2::date + interval '1 day')`,
           [bank.account_code, parsed.data.periodEnd]
         )).rows[0].balance;
         const item = (await client.query(

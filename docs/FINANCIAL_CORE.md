@@ -174,6 +174,9 @@ transitions allowed by the current state.
   invalid transition refused. The test removes every row it creates.
 - `tests/banking-stage83.test.mjs` asserts the migration, cheque journal matrix,
   route surface and UI wiring.
+- Reconciliation `book_balance` now bounds `timestamptz` journal entries with
+  `< periodEnd + 1 day` (instead of `<= periodEnd::date`), so entries stored at
+  local midnight on the closing day are included.
 - Root suite: 402 tests (390 passed, 12 skipped, 0 failed); API suite 44 passed.
 
 ## Phase F3 — fixed assets and depreciation (migration `042_fixed_assets.sql`)
@@ -346,6 +349,9 @@ Read-only reporting on top of the existing journals.
 Verification: live `apps/api/tests/closing-reports.test.mjs` posts a known
 journal inside a fresh fiscal year and asserts the movement (not absolute
 totals, because the local book is cumulative), then removes its rows.
+The balance sheet derives revenue and expenses from each account's
+`account_type` sign (not `normal_balance`), so contra-revenue accounts such as
+`4100` reduce revenue and the sheet stays balanced.
 
 ## Phase F9 — cash vouchers and recurring journals (migration `047_cash_vouchers.sql`)
 
@@ -563,15 +569,22 @@ routes, registrations and UI wiring.
 
 - Root static suite (`node --test tests/*.test.mjs`): 422 tests, 410 passed,
   12 skipped (live-only), 0 failed.
-- `apps/api` suite: 56 tests, 56 passed, 0 failed (serial execution on the
-  migrated local database, including the new `financial-completion` test).
-- The legacy API tests share one long-lived development database and some use
-  absolute cash/bank balances; repeated live-test runs can leave payroll, tax
-  and payment journals that shift those absolute assertions. The 56/56 result
-  above is the F14 run on the migrated database. A blank-schema run was also
-  attempted: it fails only the order-dependent legacy tests that expect rows
-  created by earlier runs (seeded supplier/warehouse and a published generated
-  product). This is a test-isolation limitation, not a change in posting logic.
+- `apps/api` suite: 56 tests, 56 passed, 0 failed (serial execution, including
+  the new `financial-completion` test) on **both** the long-lived local
+  database and a freshly created `mednova_fresh` database migrated from
+  `001`–`051`.
+- The API package now runs `scripts/seed-test-fixtures.mjs` as its `pretest`
+  step. On a blank migrated schema it provisions the canonical baseline in
+  order (catalog → phase-1 directories → product profiles), then the fixtures
+  (admin/buyer accounts, supplier and pharmacy organizations, warehouse,
+  compliant stock/free products, visible search facets). It is idempotent and
+  leaves an already-seeded database untouched, so the suite no longer depends
+  on rows left behind by earlier runs. Set `MEDNOVA_SKIP_FIXTURES=1` to opt
+  out.
+- The legacy API tests still share one database and run serially
+  (`--test-concurrency=1`); repeated runs can leave payroll, tax and payment
+  journals that shift absolute cash/bank assertions on a long-lived database.
+  The reproducible path is a fresh database plus the fixture step above.
 - `financial-completion.test.mjs` passed three consecutive live runs
   (trial-balance bounds, cash-flow classes, cost centers, write-off journal).
 - Migrations `045`–`051` applied locally.

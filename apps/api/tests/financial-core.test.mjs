@@ -107,7 +107,13 @@ test('financial core posts balanced operational journals and enforces period loc
 
     const statement = expect(await call(`/api/db/finance/account-statement/1000?from=${today}&to=${today}`, { session }), 200, 'statement');
     assert.equal(statement.items.length >= 2, true, 'statement must show original and reversal');
-    assert.equal(Number((statement.closing - statement.opening).toFixed(2)), 0, 'reversal must net to zero');
+    // Other same-day journals may also hit account 1000, so assert the
+    // original/reversal pair nets to zero instead of assuming the whole
+    // statement does.
+    const pair = statement.items.filter(item => [manual.item.id, reversal.item.id].includes(item.entry_id));
+    assert.equal(pair.length, 2, 'statement must show original and reversal');
+    const pairNet = pair.reduce((sum, item) => sum + Number(item.debit) - Number(item.credit), 0);
+    assert.equal(Number(pairNet.toFixed(2)), 0, 'reversal must net to zero');
 
     // --- period lock blocks posting -----------------------------------------
     const period = years.flatMap(year => year.periods).find(p =>
